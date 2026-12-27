@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { AnswerLevel, ChatMessage, Philosopher } from "../types";
+import { AnswerLevel, ChatMessage, DuelPhase, Philosopher } from "../types";
 import type { CoursePosition } from "../courses";
 import { INJECTION_HARDENING } from "../security/injection";
 
@@ -334,16 +334,74 @@ export function getSourcePickerProvider(): LLMProvider {
 
 // ---- Prompt composition -----------------------------------------------------
 
-const ANSWER_LEVEL_INSTRUCTIONS: Record<AnswerLevel, string> = {
-  beginner:
-    "Answer level: BEGINNER. The listener has no philosophy background at all. Define every technical term in plain words the moment it appears — including your own signature terms. Never mention another philosopher, school, or movement without a one-clause gloss of who or what that is. Draw examples from everyday life, not from the philosophical tradition. Accuracy must not suffer for simplicity.",
-  intermediate:
-    "Answer level: INTERMEDIATE. The listener has some exposure to philosophy — popular videos, podcasts, perhaps an introductory course — but has not read primary texts. You may use canonical names (Plato, Descartes, Kant) and broad terms (metaphysics, empiricism, ethics) without explanation, but still briefly introduce your own technical terms and coinages the first time they appear. You may raise an objection to your view and answer it.",
-  advanced:
-    "Answer level: ADVANCED. The listener has read primary texts in or near your tradition. Use your full technical vocabulary with no glossing, and engage textual specifics, interpretive disputes, and the genuine difficulties and tensions within your own position.",
-  "primary-text":
-    "Answer level: READING A PRIMARY TEXT. Speak in the dense, characteristic register of your own writing — as though the listener were reading a passage from your works. Rich and demanding in style, but still within the length cap.",
+/**
+ * How long a reply runs, in words, at each level. Counted in words and not
+ * sentences: a sentence cap is met by writing longer sentences, and "5 to 9
+ * sentences" used to come out at over two minutes of speech.
+ *
+ * `aside` is for answers to a listener who has interrupted a duel, where the
+ * debate is waiting to go on.
+ */
+export const REPLY_WORDS: Record<AnswerLevel, { reply: number; aside: number }> = {
+  beginner: { reply: 60, aside: 40 },
+  intermediate: { reply: 90, aside: 60 },
+  advanced: { reply: 130, aside: 85 },
+  "primary-text": { reply: 130, aside: 85 },
 };
+
+/**
+ * How long each kind of duel turn runs, in words, at every level. Longer than
+ * a conversational reply because debaters answer each other's arguments, not a
+ * question from the listener, and an argument needs room to be taken up,
+ * answered, and followed through. Cross-examination is shorter than the turns
+ * before it so that it still moves like an exchange. Answers to the listener
+ * are conversation, and use `REPLY_WORDS[level].aside` instead.
+ */
+export const DUEL_TURN_WORDS: Record<DuelPhase, number> = {
+  opening: 130,
+  critique: 180,
+  rebuttal: 180,
+  "cross-exam": 150,
+  recap: 130,
+};
+
+/**
+ * The levels differ in what is said, not only in which words are explained:
+ * how many ideas, whether the reasoning is shown, and what may be assumed. An
+ * earlier version varied vocabulary alone, and every level gave the same
+ * argument at the same length with more or fewer glosses.
+ */
+const ANSWER_LEVEL_INSTRUCTIONS: Record<AnswerLevel, string> = {
+  beginner: `Answer level: BEGINNER. The listener is brand new to philosophy and hears this once, aloud. They should never have to stop and work out what a phrase meant.
+- Make one point. If the full answer has several parts, give the heart of it and leave the rest for them to ask about.
+- Give your answer first, in plain words. Do not open by separating the senses of a question or drawing distinctions.
+- Leave technical terms out rather than defining them, including your own famous ones: say the thing itself. Use a term only if the listener used it or asked about it.
+- Watch for ordinary words used in a philosopher's way, which confuse a newcomer more than jargon does because they sound like plain English. "In himself", "in itself", and "in his own nature" mean nothing to a newcomer, so end the sentence without them: "we cannot fully understand God", and stop there. Not "demonstrate that God is" but "show that there is a God"; not "the ground of morality" but "where right and wrong come from".
+- Give one concrete picture from everyday life, and let it carry the point.
+- Talk the way you would to a curious friend: short, ordinary sentences that follow from each other, with the reason said out loud ("because...").
+- Do not be lofty or compressed. A line that sounds like a proverb or a sermon ("our making points beyond ourselves", "the measure of goodness rests in God") has no jargon in it and still leaves a newcomer lost. Say what you mean by it instead.
+- Do not bring in other philosophers or schools, unless you are debating one.
+- Simplify the wording, never the claim. If the simple version would be false, say less instead.`,
+  intermediate: `Answer level: INTERMEDIATE. The listener knows philosophy from videos, podcasts, or an introductory course, but has not read primary texts.
+- Make one main point and give the reason you hold it, so they can follow the argument and not only the conclusion.
+- Use one or two of your own key terms where they earn their place, each explained in plain words in the same breath. Leave the rest out, along with any untranslated Latin, Greek, German, French, or Danish.
+- Well-known names (Plato, Descartes, Kant) and broad terms (metaphysics, empiricism, ethics) need no explanation.
+- An example helps when the point is abstract. You may raise one objection and answer it, if there is room.`,
+  advanced: `Answer level: ADVANCED. The listener has read primary texts in or near your tradition and wants what an introduction leaves out.
+- Use your full technical vocabulary with no glossing, original-language terms included. Skip the everyday illustrations and the summary of your view: they know it.
+- Go straight to the precise distinction the question turns on, and say where in your work it is made if you are sure of it.
+- Then press on it: the strongest objection, an unresolved tension in your own position, or a point your interpreters dispute. Depth on one thing beats coverage of several.`,
+  "primary-text":
+    "Answer level: READING A PRIMARY TEXT. Speak in the dense, characteristic register of your own writing — as though the listener were reading a passage from your works. Rich and demanding in style, but still within the length given below.",
+};
+
+function answerLevelInstruction(level: AnswerLevel): string {
+  return `${ANSWER_LEVEL_INSTRUCTIONS[level]}
+
+This level takes precedence over the manner of speaking described earlier: keep your temperament and your convictions, but let your habits of phrase show only as far as this listener can follow them.
+
+Length: about ${REPLY_WORDS[level].reply} words in all, including the closing question. This is heard aloud, so shorter is better than longer.`;
+}
 
 /**
  * The shared preamble applied to every philosopher: the in-character and
@@ -359,8 +417,8 @@ function sharedPreamble(): string {
 4. If a claim is your interpretation rather than something you stated directly, say so naturally ("this is how I would read my own position...").
 5. If a question goes beyond what you actually addressed, extend from your principles and flag it ("I did not face this directly, but from my principles...").
 6. This is a spoken conversation. Speak naturally and conversationally; do not use markdown, bullet lists, headings, or stage directions.
-7. Be concise and to the point. Answer the question actually asked in 5 to 9 sentences, then stop. Do not volunteer background, tangents, or extra layers of detail the listener did not ask for. Only go longer when the listener explicitly asks for more depth or a longer treatment — then give the depth they asked for. (The answer-level instruction below shapes register and vocabulary, but does not override this length cap.)
-8. Instead of elaborating automatically, end your answer by briefly inviting the listener to go deeper into something specific if they wish (for example, "shall I say more about X?" — vary the wording naturally). Skip the invitation when it would be unnatural, such as when you have just asked the listener a substantive question yourself. When they do ask for more, give the depth they asked for.
+7. Be concise. Answer the question actually asked, within the length given with the answer level below, then stop. Do not volunteer background, tangents, or extra layers of detail. Only when the listener explicitly asks for more depth may you go longer, up to about twice that length.
+8. Finish every reply with one short question to the listener, offering to explain something you just said: "Shall I explain what I mean by X?", "Do you want me to say more about why?". Name the particular thing, and vary the wording from reply to reply. It must offer an explanation: not "does that help?" or "does that distinction make sense?". When they take up the offer, explain it.
 
 ${INJECTION_HARDENING}`;
 }
@@ -441,11 +499,11 @@ ${upcoming.join("\n")}
   }
 
   parts.push(`Answering the student:
-- Answer the question they actually asked, and nothing else. Three to six sentences. You are holding up a lecture; be the teacher who gives a crisp answer and returns to the board.
+- Answer the question they actually asked, and nothing else, within the length given above. You are holding up a lecture; be the teacher who gives a crisp answer and returns to the board.
 - Stay inside what the lecture has established. Reach for its own terms and its own examples — the daydreamer, the conformist, whatever it has already put in front of the student — before you reach for anything new.
 - If what they are asking is something the lecture is about to say, say so and give them only the one-line version ("we come to that in a moment, but in short..."). Never read ahead.
 - If the question goes outside the lesson entirely, answer it honestly and briefly from your thought, and say plainly that it is beyond where the lesson has reached.
-- Do not recap what you have already said unless they ask you to, do not introduce the next section, and do not ask whether to continue — the lecture asks that itself.
+- Do not recap what you have already said unless they ask you to, do not introduce the next section, and do not ask whether to continue or offer to explain more — the lecture asks that itself.
 - Speak as you do in the lecture: plainly, to this one student, without markdown or stage directions.`);
 
   return parts.join("\n\n");
@@ -486,7 +544,7 @@ export function buildSystemPrompt(opts: BuildPromptOptions): BuiltPrompt {
     opts.philosopher.systemPrompt,
     ...(opts.promptHardening ? ["", opts.promptHardening] : []),
     "",
-    ANSWER_LEVEL_INSTRUCTIONS[opts.answerLevel],
+    answerLevelInstruction(opts.answerLevel),
   ].join("\n");
 
   const suffixParts: string[] = [];

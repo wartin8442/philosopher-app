@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const sdk = vi.hoisted(() => ({
-  __loaded: false,
   init: vi.fn(),
   capture: vi.fn(),
 }));
@@ -17,21 +16,20 @@ const lesson = { philosopher_id: "sartre", module_id: "m1", lesson_number: 1 };
 
 describe("analytics", () => {
   beforeEach(() => {
-    sdk.__loaded = false;
     sdk.init.mockReset();
     sdk.capture.mockReset();
   });
 
   it("does not load PostHog when no key is configured", async () => {
     const { initAnalytics } = await load("");
-    initAnalytics();
+    await initAnalytics();
     expect(sdk.init).not.toHaveBeenCalled();
   });
 
   it("initialises cookieless, same-origin, with recording off and text masked", async () => {
     // These options are what keep the privacy notice true; see analytics.ts.
     const { initAnalytics } = await load("phc_test");
-    initAnalytics();
+    await initAnalytics();
     expect(sdk.init).toHaveBeenCalledOnce();
     const [key, config] = sdk.init.mock.calls[0];
     expect(key).toBe("phc_test");
@@ -43,22 +41,35 @@ describe("analytics", () => {
     });
   });
 
-  it("track is a no-op until the SDK has loaded", async () => {
-    const { track } = await load("");
+  it("track is a no-op when no key is configured", async () => {
+    const { initAnalytics, track } = await load("");
+    track("lesson_started", lesson);
+    await initAnalytics();
     track("lesson_started", lesson);
     expect(sdk.capture).not.toHaveBeenCalled();
   });
 
+  it("holds events from before the SDK arrives, and sends each once", async () => {
+    const { initAnalytics, track } = await load("phc_test");
+    track("lesson_started", lesson);
+    expect(sdk.capture).not.toHaveBeenCalled();
+    await initAnalytics();
+    await initAnalytics();
+    expect(sdk.init).toHaveBeenCalledOnce();
+    expect(sdk.capture).toHaveBeenCalledOnce();
+    expect(sdk.capture).toHaveBeenCalledWith("lesson_started", lesson);
+  });
+
   it("track forwards the event once loaded", async () => {
-    const { track } = await load("phc_test");
-    sdk.__loaded = true;
+    const { initAnalytics, track } = await load("phc_test");
+    await initAnalytics();
     track("lesson_started", lesson);
     expect(sdk.capture).toHaveBeenCalledWith("lesson_started", lesson);
   });
 
   it("never lets an SDK failure escape into the caller", async () => {
-    const { track } = await load("phc_test");
-    sdk.__loaded = true;
+    const { initAnalytics, track } = await load("phc_test");
+    await initAnalytics();
     sdk.capture.mockImplementation(() => {
       throw new Error("boom");
     });

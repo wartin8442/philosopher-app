@@ -33,7 +33,10 @@ const GROUPS = Object.fromEntries(
   ]),
 ) as ShelfGroups;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
 
 /**
  * Render and get past the intro. Every test below starts here, because the
@@ -307,5 +310,23 @@ describe("the six screens", () => {
     fireEvent.click(screen.getByRole("button", { name: /Back/ }));
     expect(screen.getByText("Step 2 of 6")).toBeTruthy();
     expect(screen.getByText(chosen.text).getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("leaving and coming back", () => {
+  it("reopens on the same screen instead of the intro", () => {
+    openQuiz();
+    clickText(TOPIC_LABELS[DIAGNOSTIC_TOPICS[0]]);
+    const heading = screen.getByRole("heading", { level: 1 }).textContent;
+    cleanup();
+    render(<DiagnosticFlow groups={GROUPS} />);
+    expect(screen.queryByRole("button", { name: /Take the Quiz/ })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(heading);
+  });
+
+  it("ignores saved answers this version cannot read", () => {
+    sessionStorage.setItem("guided-quiz", '{"screen":"results","topic":"nope"}');
+    render(<DiagnosticFlow groups={GROUPS} />);
+    expect(screen.getByRole("button", { name: /Take the Quiz/ })).toBeTruthy();
   });
 });

@@ -59,6 +59,7 @@ const settingsState = vi.hoisted(() => ({
   // Mutable because muting changes the whole layout, not just one button.
   voiceEnabled: true,
   showSources: false,
+  loaded: true,
 }));
 
 vi.mock("@/lib/settings", async (importOriginal) => {
@@ -74,7 +75,7 @@ vi.mock("@/lib/settings", async (importOriginal) => {
         showSources: settingsState.showSources,
       },
       update: vi.fn(),
-      loaded: true,
+      loaded: settingsState.loaded,
     }),
   };
 });
@@ -125,13 +126,17 @@ beforeEach(() => {
   settingsState.levelPromptVersions = {};
   settingsState.voiceEnabled = true;
   settingsState.showSources = false;
+  settingsState.loaded = true;
   speech.speaking = false;
   speech.stop.mockClear();
   speech.hold.mockClear();
   speech.release.mockClear();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
 afterAll(() => vi.unstubAllGlobals());
 
 describe("first-visit level selection", () => {
@@ -181,7 +186,7 @@ describe("contextual conversation layout", () => {
 });
 
 describe("the voiced layout, as in the course lesson", () => {
-  it("keeps the composer on a shelf that opens from the control bar", async () => {
+  it("keeps the composer closed until it is opened from the control bar", async () => {
     render(<Conversation {...conversationProps()} />);
 
     const toggle = screen.getByRole("button", { name: "Type a question" });
@@ -252,6 +257,19 @@ describe("the muted (text-only) layout", () => {
     expect(screen.getByText("Voice off · replies in text")).toBeTruthy();
   });
 
+  it("shows neither layout until the settings say which one it is", () => {
+    settingsState.loaded = false;
+    const { rerender } = render(<Conversation {...conversationProps()} />);
+    // Mounted, so the stage can be measured, but not to be seen.
+    expect(screen.getByRole("textbox", { hidden: true }).closest(".invisible")).not.toBeNull();
+
+    settingsState.loaded = true;
+    settingsState.voiceEnabled = false;
+    rerender(<Conversation {...conversationProps()} />);
+    expect(screen.getByRole("textbox").closest(".invisible")).toBeNull();
+    expect(screen.getByText("Voice off · replies in text")).toBeTruthy();
+  });
+
   it("moves the unmute control into the composer row", () => {
     settingsState.voiceEnabled = false;
     render(<Conversation {...conversationProps()} />);
@@ -309,5 +327,89 @@ describe("the pause and stop controls in the bar", () => {
     const stop = screen.getByRole("button", { name: "Stop speaking" });
     expect((pause as HTMLButtonElement).disabled).toBe(true);
     expect((stop as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("keeping a conversation", () => {
+  const reply = (...events: object[]) =>
+    new Response(events.map((e) => JSON.stringify(e) + "\n").join(""));
+  const whole = (text: string) => reply({ type: "text", text }, { type: "done" });
+
+  /** Muted, so replies are printed as they arrive rather than paced by audio. */
+  function open(...responses: (Response | Error)[]) {
+    settingsState.voiceEnabled = false;
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (!String(url).endsWith("/api/chat")) return new Response("{}");
+      const next = responses.shift() ?? new Error("unexpected request");
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Conversation {...conversationProps()} />);
+    return () =>
+      fetchMock.mock.calls
+        .filter(([url]) => String(url).endsWith("/api/chat"))
+        .map(([, init]) => JSON.parse(String(init?.body)).messages as unknown[]);
+  }
+
+  async function say(text: string) {
+    const box = screen.getByRole("textbox");
+    await act(async () => void fireEvent.change(box, { target: { value: text } }));
+    await click(screen.getByRole("button", { name: "Send" }));
+  }
+
+  it("is still there after a reload, and goes when started over", async () => {
+    open(whole("Become who you are."));
+    await say("Who am I?");
+    expect(screen.getByText("Become who you are.")).toBeTruthy();
+
+    cleanup();
+    open();
+    expect(screen.getByText("Who am I?")).toBeTruthy();
+    expect(screen.getByText("Become who you are.")).toBeTruthy();
+
+    await click(screen.getByRole("button", { name: "Start over" }));
+    expect(screen.getByText("Who am I?")).toBeTruthy();
+    await click(screen.getByRole("button", { name: "Clear it all?" }));
+    expect(screen.queryByText("Who am I?")).toBeNull();
+
+    cleanup();
+    open();
+    expect(screen.queryByText("Who am I?")).toBeNull();
+  });
+
+  it("retries a reply that was cut off, sending the question once", async () => {
+    const sent = open(
+      reply({ type: "text", text: "Become" }),
+      whole("Become who you are."),
+    );
+    await say("Who am I?");
+    expect(screen.getByRole("alert").textContent).toContain("cut off");
+
+    await click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("Become who you are.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sent()[1]).toEqual([{ role: "user", content: "Who am I?" }]);
+  });
+
+  it("goes on past the message limit, keeping the whole transcript", async () => {
+    const sent = open(
+      ...Array.from({ length: 22 }, (_, i) => whole(`Answer ${i + 1}.`)),
+    );
+    for (let i = 1; i <= 22; i++) await say(`Question ${i}?`);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Question 1?")).toBeTruthy();
+    expect(screen.getByText("Answer 22.")).toBeTruthy();
+    const last = sent()[21];
+    expect(last).toHaveLength(39);
+    expect(last[0]).toEqual({ role: "user", content: "Question 3?" });
+  });
+
+  it("offers no retry for a request the server will always refuse", async () => {
+    open(Response.json({ error: "Message is too long." }, { status: 400 }));
+    await say("Who am I?");
+    expect(screen.getByRole("alert").textContent).toContain("Message is too long.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });

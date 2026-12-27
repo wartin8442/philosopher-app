@@ -47,7 +47,10 @@ export const RATE_LIMITS = {
 export const LIMITS = {
   /** Hard cap on the raw request body, checked via Content-Length and on read. */
   maxBodyBytes: 64 * 1024, // 64 KB
-  /** Max messages in a chat history. A long session stays well under this. */
+  /**
+   * Max messages in a chat history. The browser sends only the most recent
+   * ones that fit (`lib/chatHistory.ts`), so a real conversation never hits it.
+   */
   maxMessages: 40,
   /** Max characters in any single chat/duel message. */
   maxMessageChars: 8_000,

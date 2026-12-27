@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "@/lib/useDialogFocus";
 
 /**
  * The overlay shell shared by the footer's disclosures (privacy, how AI was
@@ -56,16 +57,6 @@ export default function NoticeDialog({
     };
   }, []);
 
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   // These documents are long enough to scroll. Without the lock, a flick past
   // the end of the panel scrolls the page behind it instead, and closing leaves
   // the reader somewhere they never chose to be.
@@ -77,14 +68,8 @@ export default function NoticeDialog({
     };
   }, []);
 
-  // Move focus into the dialog on open and hand it back on close, so a keyboard
-  // or screen-reader user is not left tabbing the page underneath.
   const panelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
-    return () => previouslyFocused?.focus?.();
-  }, []);
+  useDialogFocus(panelRef, onClose);
 
   const titleId = `${id}-title`;
 

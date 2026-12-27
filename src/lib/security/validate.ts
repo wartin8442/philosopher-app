@@ -1,5 +1,12 @@
 import { NextResponse } from "next/server";
-import { AnswerLevel, ANSWER_LEVELS, ChatMessage, DuelPhase, DUEL_PHASES } from "../types";
+import {
+  AnswerLevel,
+  ANSWER_LEVELS,
+  ChatMessage,
+  DuelPhase,
+  DuelTurn,
+  DUEL_PHASES,
+} from "../types";
 import { LIMITS, RateRule } from "./config";
 import { getClientId } from "./clientId";
 import { rateLimit } from "./rateLimit";
@@ -152,7 +159,7 @@ export function validateMessages(value: unknown): ChatMessage[] {
 /** Validate a duel transcript turn array (looser than chat; used as context). */
 export function validateTranscript(
   value: unknown,
-): { speaker: string; phase: DuelPhase; content: string }[] {
+): DuelTurn[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) {
     throw new HttpError(400, "transcript must be an array.");
@@ -182,6 +189,7 @@ export function validateTranscript(
       speaker,
       phase: typeof phase === "string" && VALID_PHASES.has(phase) ? (phase as DuelPhase) : "opening",
       content,
+      ...((t as { toListener?: unknown }).toListener === true && { toListener: true }),
     };
   });
 }

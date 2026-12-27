@@ -101,6 +101,18 @@ The system prompt is split in two (`buildSystemPrompt` returns both parts):
 - `systemSuffix` — grounding excerpts / duel phase instructions. Changes every
   turn, so it rides *after* the cache marker and never invalidates it.
 
+**Reply length and answer level** live together in `llm.ts`. `REPLY_WORDS` sets
+length per level in words, for conversations, duels, and course questions
+alike, with a shorter `aside` for answers to a duel interjection.
+`DUEL_TURN_WORDS` sets the debate's own turns by phase instead, the same at
+every level, because debaters are developing an argument against each other.
+Every reply closes by offering to explain something it just said, except
+answers inside a course, where the lecture asks its own question. It counts
+words because the earlier "5 to 9 sentences" was met with ever longer
+sentences: duel turns measured 265 to 339 words. The level instructions vary
+what is said (how many ideas, whether the reasoning is shown, what may be
+assumed) and take precedence over the persona's habits of speech.
+
 Extended thinking is deliberately off: the app is voice-first and wants
 low-latency natural replies; accuracy comes from the curated prompt plus
 retrieval, not per-turn reasoning.
@@ -200,8 +212,38 @@ philosopher maps to a distinct voice id (overridable via `elevenLabsVoiceId`).
 - Each step POSTs to `/api/duel` with the speaker, opponent, phase, topic, and
   the full transcript. The route passes the opponent's **verbatim** last
   statement into the speaker's prompt — no summarizing middle-man.
-- **Interjections**: the user's input is stored as `pendingInterjection`; the
-  next speaker addresses it first, then the debate resumes.
+- **Interjections** are answered at once by whoever has the floor: the
+  philosopher whose turn is underway, or the last one heard. The answer is a
+  turn of its own (`toListener` on `DuelTurn`), outside the step list, so the
+  listener can ask any number of follow-ups and the debate waits to be moved on.
+  The route leaves the phase instructions out of an answer, and skips
+  `toListener` turns when it looks up the opponent's last statement, so nobody
+  rebuts an aside. Interrupting aborts the turn in progress and keeps what has
+  arrived; when that is nothing yet, or it was the recap, the step runs again.
+- **One button moves the debate on**, and names what it starts ("Move to
+  Nietzsche's critique", "Move to the recap"). It lights up in the next
+  philosopher's color once the current one has finished, but it works before
+  that too: while a turn is being heard it skips the rest (the text stays in
+  the transcript) and starts the next step. The same button sends the
+  interjection while something is typed in a box that is on screen. The one
+  press it ignores is on a debate turn nobody has heard yet, so a double press
+  cannot lose a turn; the recap has nothing after it to move to.
+- **Three layouts.** Before the first turn, the two face each other. Once it is
+  under way the screen is the one-on-one conversation's: `DuelStage.tsx` puts
+  whoever has the floor large in the middle, with one sentence at a time below
+  and the transcript a scroll above, and the other small and dim at the edge of
+  their own side (the first philosopher is always left). Both portraits stay
+  mounted and only their transforms change, so handing over the floor is one
+  movement. Muted, the transcript fills the screen, as it does one-on-one.
+- A **spoken** question goes straight to whoever has the floor once the debate
+  is under way, because the text box is put away then. Before that it lands in
+  the box, which is on screen.
+- Each turn writes to its **own** transcript index, never "the last one": the
+  listener's question can land below a turn that is still being spoken.
+- `fitTranscript` (`lib/duelTranscript.ts`) drops the oldest asides when
+  follow-ups would push a request past the transcript limits.
+  `fitHistory` (`lib/chatHistory.ts`) does the same for a conversation, which
+  sends only its most recent messages and keeps the rest on screen.
 - The **recap** comes from a neutral, out-of-character moderator prompt and
   does not declare a winner.
 - Every step — in-character turns *and* the recap — streams over the same
@@ -214,7 +256,13 @@ philosopher maps to a distinct voice id (overridable via `elevenLabsVoiceId`).
 ## Client state & settings
 
 `lib/settings.ts` persists answer level, voice on/off, hands-free auto-listen,
-and the sources panel toggle to `localStorage`. No other state is persisted.
+and the sources panel toggle to `localStorage`.
+
+`lib/progress.ts` keeps where the visitor had got to, in their own browser
+only: conversations and quiz answers in `sessionStorage` (gone when the tab
+closes), and the place in an unfinished lesson in `localStorage`. Duels are not
+saved. `components/PrivacyNotice.tsx` describes all of this to visitors, so
+change the two together.
 
 ## Notable design choices / tradeoffs
 

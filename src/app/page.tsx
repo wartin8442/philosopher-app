@@ -1,6 +1,13 @@
 import Link from "next/link";
 import PhilosopherRail from "@/components/PhilosopherRail";
+import { COURSE_PHILOSOPHER_IDS } from "@/lib/courses";
 import { DEMO_PHILOSOPHERS } from "@/lib/philosophers";
+
+/** Null when nobody on the public roster has a course to offer. */
+const courseId = DEMO_PHILOSOPHERS.find((p) => COURSE_PHILOSOPHER_IDS.has(p.id))?.id;
+
+const NAV_LINK =
+  "px-3 py-1.5 underline decoration-ink-600 underline-offset-4 transition duration-150 hover:text-parchment hover:decoration-parchment";
 
 export default function LandingPage() {
   return (
@@ -12,6 +19,18 @@ export default function LandingPage() {
         <h1 className="font-serif text-[32px] font-normal leading-[normal] text-parchment">
           The Philosophers
         </h1>
+        {/* The other two things the app does. Kept quiet on purpose: the panels
+            below are the way in for almost everyone. */}
+        <nav className="mt-2 flex flex-wrap justify-center text-sm text-muted">
+          <Link href="/duel" className={NAV_LINK}>
+            Stage a duel
+          </Link>
+          {courseId && (
+            <Link href={`/course/${courseId}`} className={NAV_LINK}>
+              Take a course
+            </Link>
+          )}
+        </nav>
       </header>
 
       <section className="relative mt-[30px] grid min-h-[520px] flex-1 grid-cols-1 grid-rows-[1fr_1fr] sm:min-h-0 sm:grid-cols-2 sm:grid-rows-[1fr]">

@@ -145,3 +145,19 @@ describe("useSpeechRecognition", () => {
     expect(FakeRecognition.last?.start).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a microphone that will not open", () => {
+  it("says so, and clears the message on the next press", () => {
+    const { result } = renderHook(() => useSpeechRecognition(vi.fn()));
+    act(() => result.current.start());
+    act(() =>
+      FakeRecognition.last?.onerror?.({
+        error: "not-allowed",
+      } as SpeechRecognitionErrorEvent),
+    );
+    expect(result.current.micError).toMatch(/microphone/i);
+    act(() => FakeRecognition.last?.onend?.(new Event("end")));
+    act(() => result.current.start());
+    expect(result.current.micError).toBeNull();
+  });
+});

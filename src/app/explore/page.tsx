@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import AiDisclaimer from "@/components/AiDisclaimer";
 import PhilosopherCarousel from "@/components/PhilosopherCarousel";
 import { DEMO_PHILOSOPHERS } from "@/lib/philosophers";
+
+export const metadata: Metadata = {
+  title: "Explore — The Philosophers",
+  description: "Choose a philosopher to talk with, or set two against each other.",
+};
 
 /**
  * The philosopher carousel — scroll through and pick who to talk to. This was

@@ -156,7 +156,7 @@ export default async function PhilosopherProfilePage({
               Wording it the same way for everyone keeps it true in both
               cases. */}
           {portraitCredit && (
-            <p className="absolute right-3 top-16 z-20 max-w-[60%] text-right text-[10px] leading-snug text-parchment/45 sm:top-20">
+            <p className="absolute right-3 top-16 z-20 max-w-[60%] text-right text-[11px] leading-snug text-parchment/85 [text-shadow:0_1px_4px_rgba(0,0,0,0.9)] sm:top-20">
               Portrait:{" "}
               <a
                 href={commonsPageUrl(portraitCredit)}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ANSWER_LEVELS } from "@/lib/types";
 import { Settings } from "@/lib/settings";
+import { useDialogFocus } from "@/lib/useDialogFocus";
 
 interface SettingsPanelProps {
   settings: Settings;
@@ -68,15 +69,8 @@ export default function SettingsPanel({
   }, []);
 
   // Escape closes, matching every other dismissable surface in the app.
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(panelRef, onClose);
 
   return (
     <div
@@ -88,7 +82,9 @@ export default function SettingsPanel({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-ink-700 bg-ink-900 p-6 shadow-2xl transition-transform duration-200 ease-out"
+        ref={panelRef}
+        tabIndex={-1}
+        className="w-full max-w-md rounded-2xl border border-ink-700 bg-ink-900 p-6 shadow-2xl outline-none transition-transform duration-200 ease-out"
         style={{ transform: shown ? "scale(1)" : "scale(0.96)" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -114,6 +110,7 @@ export default function SettingsPanel({
                   key={level.id}
                   onClick={() => onChange({ answerLevel: level.id })}
                   title={level.hint}
+                  aria-pressed={active}
                   className="rounded-lg border px-3 py-2 text-left text-sm transition duration-150 active:scale-95"
                   style={{
                     borderColor: active ? "#c9a24b" : "#33333d",

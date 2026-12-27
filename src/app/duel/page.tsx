@@ -1,7 +1,15 @@
+import type { Metadata } from "next";
 import Duel from "./Duel";
 import { DEMO_PHILOSOPHERS } from "@/lib/philosophers";
 import { toPhilosopherDisplay } from "@/lib/philosopherDisplay";
 import { isDemoPhilosopherId } from "@/lib/demoRoster";
+import { getProfile } from "@/lib/profiles";
+
+export const metadata: Metadata = {
+  title: "Stage a Duel — The Philosophers",
+  description:
+    "Pick two philosophers and a question, and listen to them argue it out.",
+};
 
 /**
  * Server half of the duel route — the same split as the conversation route.
@@ -32,7 +40,10 @@ export default async function DuelPage({ searchParams }: PageProps) {
 
   return (
     <Duel
-      philosophers={DEMO_PHILOSOPHERS.map(toPhilosopherDisplay)}
+      philosophers={DEMO_PHILOSOPHERS.map((p) => ({
+        ...toPhilosopherDisplay(p),
+        shortName: getProfile(p.id)?.shortName,
+      }))}
       initialPair={pairIsUsable ? { aId: a!, bId: b! } : undefined}
     />
   );

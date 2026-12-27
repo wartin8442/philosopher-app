@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import Image from "next/image";
 import Link from "next/link";
 import AiDisclaimer from "@/components/AiDisclaimer";
+import ErrorBanner from "@/components/ErrorBanner";
 import CourseBoard, { EXPLAIN_CTA } from "@/components/CourseBoard";
 import ListeningOverlay from "@/components/ListeningOverlay";
 import MicButton from "@/components/MicButton";
@@ -34,6 +35,13 @@ import type {
   CourseVisual,
 } from "@/lib/courses";
 import type { PhilosopherDisplay } from "@/lib/philosopherDisplay";
+import {
+  clearLessonProgress,
+  loadLessonProgress,
+  saveLessonProgress,
+  type LessonProgress,
+} from "@/lib/progress";
+import { errorFromResponse, requestErrorMessage } from "@/lib/requestError";
 import { courseAnswerLevel, useSettings } from "@/lib/settings";
 import { useSpeech, type SpeechStream } from "@/lib/useSpeech";
 import { useSpeechRecognition } from "@/lib/useSpeechRecognition";
@@ -354,6 +362,8 @@ export default function CourseLesson({
   const resumeRef = useRef<Resume | null>(null);
   const pauseSourceRef = useRef<"microphone" | "button" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A question that got no answer, or only part of one, to be asked again. */
+  const [failedAside, setFailedAside] = useState<Aside | null>(null);
   const [input, setInput] = useState("");
 
   const narrationRef = useRef<Narration | null>(null);
@@ -575,6 +585,60 @@ export default function CourseLesson({
     startNarration(0, 0);
     track("lesson_started", lessonRef.current);
   }, [openSection, setDelivered, setSectionIndex, startNarration]);
+
+  // ---- Coming back to it ----------------------------------------------------
+
+  /** Where the last visit stopped. Read once, and only offered on arrival. */
+  const [savedPlace, setSavedPlace] = useState<LessonProgress | null>(null);
+  useEffect(() => {
+    setSavedPlace(
+      loadLessonProgress(
+        philosopherId,
+        module.id,
+        sections.map((s) => linesOf(s).length),
+      ),
+    );
+  }, [module.id, philosopherId, sections]);
+
+  // Written as each line starts, because leaving gives no warning. Nothing is
+  // saved from the ready screen: that would wipe the place being offered.
+  useEffect(() => {
+    if (phase === "ready") return;
+    if (phase === "complete") {
+      clearLessonProgress(philosopherId, module.id);
+      return;
+    }
+    saveLessonProgress(philosopherId, module.id, {
+      sectionIndex,
+      // At a handoff every line has been said, so there is none to repeat.
+      line:
+        phase === "handoff"
+          ? linesOf(sections[sectionIndex]).length
+          : lineRef.current,
+      linesHeard,
+    });
+  }, [delivered, linesHeard, module.id, philosopherId, phase, sectionIndex, sections]);
+
+  /** Pick the lesson up on the line the last visit stopped on. */
+  const resumeSaved = useCallback(() => {
+    if (!savedPlace) return;
+    const { sectionIndex: index, line } = savedPlace;
+    setLinesHeard(savedPlace.linesHeard);
+    setSectionIndex(index);
+    setDelivered(line);
+    openSection();
+    startNarration(index, line);
+    if (line >= linesOf(sections[index]).length) {
+      setCaption(sections[index].handoff);
+    }
+  }, [
+    openSection,
+    savedPlace,
+    sections,
+    setDelivered,
+    setSectionIndex,
+    startNarration,
+  ]);
 
   const advance = useCallback(() => {
     const next = sectionIndexRef.current + 1;
@@ -835,6 +899,7 @@ export default function CourseLesson({
       stopSpeaking();
       setInput("");
       setError(null);
+      setFailedAside(null);
       setCaption("");
       setPhase("asking");
       track("lesson_question_asked", lessonRef.current);
@@ -896,14 +961,12 @@ export default function CourseLesson({
             messages: [...history, { role: "user", content: question }],
           }),
         });
-        if (!res.ok || !res.body) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error || "Request failed");
-        }
+        if (!res.ok || !res.body) throw await errorFromResponse(res);
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let finished = false;
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -923,11 +986,17 @@ export default function CourseLesson({
                 setCaption(full);
                 updateAside(id, { answer: full });
               }
+            } else if (event.type === "done") {
+              finished = true;
             } else if (event.type === "error") {
               throw new Error(event.error || "The answer was interrupted.");
             }
           }
         }
+        // A dropped connection can end the stream without an error, so the
+        // closing event is the only proof that this is the whole answer.
+        if (!finished) throw new Error("The answer was cut off.");
+        if (!full.trim()) throw new Error("No answer came back.");
 
         if (voice) {
           await voice.end();
@@ -941,9 +1010,14 @@ export default function CourseLesson({
           pending: false,
           failed: !full,
         });
-        setError(
-          err instanceof Error ? err.message : "Something went wrong.",
-        );
+        setError(requestErrorMessage(err));
+        setFailedAside({
+          id,
+          sectionIndex: askedIn,
+          question,
+          answer: full,
+          pending: false,
+        });
       } finally {
         if (phaseRef.current === "asking") setPhase("answered");
       }
@@ -970,6 +1044,7 @@ export default function CourseLesson({
     preparing,
     interim,
     supported,
+    micError,
     start,
     stop,
     cancel,
@@ -2291,7 +2366,9 @@ export default function CourseLesson({
             ) : (
               <p className="text-center text-sm italic text-muted">
                 {phase === "ready"
-                  ? "Press begin when you are ready."
+                  ? savedPlace
+                    ? "Your place is saved from last time."
+                    : "Press begin when you are ready."
                   : phase === "paused"
                     ? manuallyPaused
                       ? "The lecture is paused."
@@ -2304,10 +2381,20 @@ export default function CourseLesson({
           </div>
 
           {/* The one thing to do next, whatever that currently is. */}
-          {phase === "ready" && (
+          {phase === "ready" && savedPlace && (
             <button
               type="button"
               onClick={begin}
+              disabled={!loaded}
+              className="mx-auto mb-2 block rounded-full px-4 py-2 text-sm text-muted transition duration-150 hover:text-parchment active:scale-95 disabled:opacity-50"
+            >
+              Start from the beginning
+            </button>
+          )}
+          {phase === "ready" && (
+            <button
+              type="button"
+              onClick={savedPlace ? resumeSaved : begin}
               disabled={!loaded}
               className="mb-3 block w-full rounded-2xl border px-6 py-4 text-center font-serif text-xl text-parchment transition duration-150 hover:brightness-125 active:scale-[0.99] disabled:opacity-50 sm:text-2xl"
               style={{
@@ -2316,15 +2403,28 @@ export default function CourseLesson({
                 boxShadow: `0 0 24px ${accent}33`,
               }}
             >
-              Begin the lesson
+              {savedPlace
+                ? `Resume: ${sections[savedPlace.sectionIndex].title}`
+                : "Begin the lesson"}
             </button>
           )}
 
-          {error && (
-            <p className="mb-2 rounded-lg border border-red-900/50 bg-red-950/30 px-3 py-1.5 text-sm text-red-300">
-              {error}
-            </p>
-          )}
+          <ErrorBanner
+            message={error ?? micError}
+            onRetry={
+              error && failedAside
+                ? () => {
+                    // The failed attempt goes, so the transcript is left with
+                    // the question once and the answer it finally got.
+                    setAsides((prev) =>
+                      prev.filter((a) => a.id !== failedAside.id),
+                    );
+                    void ask(failedAside.question);
+                  }
+                : undefined
+            }
+            className="mb-2"
+          />
 
           {/* Always here, whatever the box above is doing: the microphone and
               the pause are how a student stops him, and they cannot be behind

@@ -13,6 +13,21 @@ import {
 const ENDPOINT_SILENCE_MS = 1200;
 
 /**
+ * What to say when the microphone could not be used. Codes not listed here
+ * are not failures from where the visitor sits: `aborted` is our own cancel,
+ * and `no-speech` is a silence.
+ */
+const MIC_ERRORS: Readonly<Record<string, string>> = {
+  "not-allowed":
+    "Microphone access is blocked. Allow it in your browser's site settings, or type instead.",
+  "service-not-allowed":
+    "This browser won't allow speech recognition here. You can type instead.",
+  "audio-capture": "No microphone was found. You can type instead.",
+  network:
+    "Speech recognition couldn't connect. Check your connection, or type instead.",
+};
+
+/**
  * Voice input via the browser-native Web Speech API (free, no key).
  * Gracefully reports unsupported browsers so the UI can hide the mic button.
  *
@@ -28,6 +43,7 @@ export function useSpeechRecognition(
   const [preparing, setPreparing] = useState(false);
   const [interim, setInterim] = useState("");
   const [supported, setSupported] = useState(true);
+  const [micError, setMicError] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const mountedRef = useRef(false);
   const startingRef = useRef(false);
@@ -125,7 +141,8 @@ export function useSpeechRecognition(
       // pushes back the silence endpoint; we submit only after a true lull.
       if (finalTranscriptRef.current.trim()) scheduleSubmit();
     };
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
+      setMicError(MIC_ERRORS[event.error] ?? null);
       startingRef.current = false;
       setPreparing(false);
       setListening(false);
@@ -194,6 +211,7 @@ export function useSpeechRecognition(
     clearSubmitTimer();
     manualStopRef.current = false;
     startingRef.current = true;
+    setMicError(null);
     setPreparing(true);
     const seq = startSeqRef.current + 1;
     startSeqRef.current = seq;
@@ -260,6 +278,7 @@ export function useSpeechRecognition(
     preparing,
     interim,
     supported,
+    micError,
     start,
     stop,
     cancel,

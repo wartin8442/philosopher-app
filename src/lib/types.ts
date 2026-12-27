@@ -233,4 +233,10 @@ export interface DuelTurn {
   speaker: string;
   phase: DuelPhase;
   content: string;
+  /**
+   * A philosopher's answer to the listener's interjection. It sits outside the
+   * debate's step structure, so it must never be taken for the statement the
+   * opponent is replying to.
+   */
+  toListener?: boolean;
 }
