@@ -209,6 +209,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1250,3 +1251,77 @@ function boardIn(from: CourseModule, id: string) {
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+describe("coming back to a lesson", () => {
+  const firstLines = sectionLines(module.sections[0]);
+
+  it("offers the saved place, and starts on the line it was left on", async () => {
+    renderLesson();
+    await click(screen.getByRole("button", { name: "Begin the lesson" }));
+    await play(firstLines.slice(0, 2));
+    expect(subtitle()).toContain(firstLines[2]);
+
+    cleanup();
+    renderLesson();
+    await click(screen.getByRole("button", { name: /^Resume:/ }));
+    expect(subtitle()).toContain(firstLines[2]);
+  });
+
+  it("can still be started from the beginning", async () => {
+    renderLesson();
+    await click(screen.getByRole("button", { name: "Begin the lesson" }));
+    await play(firstLines.slice(0, 2));
+
+    cleanup();
+    renderLesson();
+    await click(screen.getByRole("button", { name: "Start from the beginning" }));
+    expect(subtitle()).toContain(firstLines[0]);
+  });
+
+  it("comes back to the question at the end of a section, not past it", async () => {
+    renderLesson();
+    await click(screen.getByRole("button", { name: "Begin the lesson" }));
+    await playSection(0);
+
+    cleanup();
+    renderLesson();
+    await click(screen.getByRole("button", { name: /^Resume:/ }));
+    expect(subtitle()).toContain(module.sections[0].handoff);
+    expect(
+      screen.getByRole("button", { name: module.sections[0].continueLabel }),
+    ).toBeTruthy();
+  });
+});
+
+describe("a question that fails", () => {
+  it("is asked again without being left in the transcript twice", async () => {
+    const answer = (events: object[]) =>
+      new Response(events.map((e) => JSON.stringify(e) + "\n").join(""));
+    const fetchMock = vi
+      .fn()
+      // The connection drops: no error, and no closing event either.
+      .mockResolvedValueOnce(answer([{ type: "text", text: "Half an" }]))
+      .mockResolvedValueOnce(
+        answer([{ type: "text", text: "A whole answer." }, { type: "done" }]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem(
+      "philosopher-app-settings",
+      JSON.stringify({ voiceEnabled: false }),
+    );
+    renderLesson();
+    await click(screen.getByRole("button", { name: "Begin the lesson" }));
+    await playSection(0);
+    await typeInto(composer(), "What is despair?");
+    await click(screen.getByRole("button", { name: "Ask" }));
+    await settle();
+
+    expect(screen.getByRole("alert").textContent).toContain("cut off");
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByText("What is despair?")).toHaveLength(1);
+  });
+});

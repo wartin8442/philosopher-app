@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnswerLevel } from "@/lib/types";
+import { useDialogFocus } from "@/lib/useDialogFocus";
 
 interface LevelSelectOverlayProps {
   /** Heading, e.g. "At what level should Friedrich Nietzsche speak?" */
@@ -51,6 +52,9 @@ export default function LevelSelectOverlay({
     };
   }, []);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, onBack);
+
   const options: { id: AnswerLevel; label: string; description: string }[] = [
     {
       id: "beginner",
@@ -72,10 +76,12 @@ export default function LevelSelectOverlay({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 transition-opacity duration-300"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 outline-none transition-opacity duration-300"
       style={{
         opacity: shown ? 1 : 0,
         background: "rgba(11, 11, 13, 0.94)",
@@ -131,8 +137,7 @@ export default function LevelSelectOverlay({
       </div>
 
       <p className="relative mt-8 max-w-md text-center text-sm text-parchment/75">
-        You can always change the level in Settings — in the top right-hand
-        corner of this screen.
+        You can change the level later in Settings (⚙, top right).
       </p>
     </div>
   );

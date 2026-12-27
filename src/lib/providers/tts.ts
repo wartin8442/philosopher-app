@@ -173,8 +173,10 @@ export function voiceSeed(philosopherId: string): number {
 type V3Stability = 0 | 0.5 | 1;
 
 function v3Stability(): V3Stability {
-  // TODO(human): choose the stability used for every accented (eleven_v3)
-  // philosopher. 0.5 is what shipped before this change.
+  // Natural. The accent is the only reason these voices use the slower v3, so
+  // Robust would pay that price while weakening what it buys; `voiceSeed` is
+  // what holds the voice steady between sentences. If a voice still drifts,
+  // try 1 here before giving up the accent with ELEVENLABS_ACCENT_MODEL.
   return 0.5;
 }
 

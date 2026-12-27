@@ -1,4 +1,4 @@
-import posthog from "posthog-js";
+import type { PostHog } from "posthog-js";
 
 /**
  * Product analytics (PostHog), configured to keep the promises the privacy
@@ -17,6 +17,9 @@ import posthog from "posthog-js";
  *   transcript), no surveys, and `mask_all_text` so autocaptured clicks on a
  *   message bubble carry no text. Custom events below carry ids only — never a
  *   message, question, or debate topic.
+ * - **Out of the way.** The SDK is a separate download, fetched once the page
+ *   is idle (`src/instrumentation-client.ts`), so counting a visit never
+ *   delays one. Events from before it arrives wait in `queued`.
  * - **Same-origin.** Requests go to `/ingest`, which `next.config.mjs`
  *   rewrites to PostHog. That keeps the CSP at `connect-src 'self'` /
  *   `script-src 'self'` and stops ad blockers from silently undercounting.
@@ -28,8 +31,29 @@ export const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "";
 export const POSTHOG_REGION =
   process.env.NEXT_PUBLIC_POSTHOG_REGION === "eu" ? "eu" : "us";
 
-export function initAnalytics(): void {
-  if (!POSTHOG_KEY || typeof window === "undefined" || posthog.__loaded) return;
+type QueuedEvent = [event: string, properties: Record<string, unknown>];
+
+let client: PostHog | null = null;
+let started = false;
+/** Null once there is nothing to wait for: loaded, or failed to load. */
+let queued: QueuedEvent[] | null = [];
+
+export async function initAnalytics(): Promise<void> {
+  if (!POSTHOG_KEY || typeof window === "undefined" || started) return;
+  started = true;
+  try {
+    const { default: posthog } = await import("posthog-js");
+    start(posthog);
+    client = posthog;
+    queued?.forEach(([event, properties]) => client?.capture(event, properties));
+  } catch {
+    /* blocked or offline: analytics is best-effort */
+  } finally {
+    queued = null;
+  }
+}
+
+function start(posthog: PostHog) {
   posthog.init(POSTHOG_KEY, {
     api_host: "/ingest",
     ui_host: `https://${POSTHOG_REGION}.posthog.com`,
@@ -74,11 +98,15 @@ export function track<E extends keyof AnalyticsEvents>(
   event: E,
   properties: AnalyticsEvents[E],
 ): void {
-  // Not loaded = no key configured (or a test). Analytics must never throw
-  // into the voice path, so swallow anything the SDK does.
-  if (!posthog.__loaded) return;
+  // Analytics must never throw into the voice path, so swallow anything the
+  // SDK does.
+  if (!POSTHOG_KEY) return;
+  if (!client) {
+    queued?.push([event, { ...properties }]);
+    return;
+  }
   try {
-    posthog.capture(event, properties);
+    client.capture(event, properties);
   } catch {
     /* analytics is best-effort */
   }

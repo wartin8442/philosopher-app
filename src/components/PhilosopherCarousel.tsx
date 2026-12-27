@@ -568,7 +568,9 @@ export default function PhilosopherCarousel({
       />
 
       {/* The dots themselves are 6px tall; the buttons around them are padded
-          out to a real tap target so they can actually be hit. */}
+          out to a real tap target so they can actually be hit. A phone is too
+          narrow to give the full roster 24px each, so there they grow taller
+          instead; swiping is the main control on a phone anyway. */}
       <div className="flex justify-center">
         {philosophers.map((p, i) => (
           <button
@@ -576,7 +578,7 @@ export default function PhilosopherCarousel({
             aria-label={`Go to ${p.name}`}
             aria-current={i === activeReal}
             onClick={() => scrollToIndex(wraps ? i + cloneCount : i)}
-            className="group flex h-8 items-center justify-center px-1"
+            className="group flex h-11 items-center justify-center px-1 sm:px-[9px]"
           >
             <span
               className="block h-1.5 rounded-full transition-[width,background-color,transform] duration-200 ease-out group-hover:scale-y-125 group-active:scale-y-150"

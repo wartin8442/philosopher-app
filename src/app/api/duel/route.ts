@@ -2,9 +2,11 @@ import { NextRequest } from "next/server";
 import { getDemoPhilosopher } from "@/lib/philosophers";
 import {
   buildSystemPrompt,
+  DUEL_TURN_WORDS,
   getLLMProvider,
   LLMProvider,
   LLMRequest,
+  REPLY_WORDS,
 } from "@/lib/providers/llm";
 import { DuelPhase, DuelTurn } from "@/lib/types";
 import { LIMITS, RATE_LIMITS } from "@/lib/security/config";
@@ -34,13 +36,16 @@ interface DuelBody {
   phase?: unknown;
   transcript?: unknown;
   answerLevel?: unknown;
-  /** Optional live interjection from the user to respond to before continuing. */
+  /**
+   * A live interjection from the listener. When present, this request is the
+   * speaker's answer to it and not a debate turn.
+   */
   interjection?: unknown;
 }
 
 const PHASE_INSTRUCTIONS: Record<DuelPhase, string> = {
   opening:
-    "This is the OPENING. State your own position on the topic clearly and forcefully, in your own voice. Do not yet respond to your opponent. A few sentences to a short paragraph.",
+    "This is the OPENING. State your own position on the topic clearly and forcefully, in your own voice. Do not yet respond to your opponent.",
   critique:
     "This is the CRITIQUE. You have just heard your opponent's opening (quoted below). Respond directly to what they actually said — name the specific claim and press on its weakest point from your philosophy. Do not restate your whole position; engage theirs.",
   rebuttal:
@@ -89,10 +94,15 @@ function streamReply(
   });
 }
 
-/** Pull the opponent's most recent substantive statement from the transcript. */
+/**
+ * Pull the opponent's most recent debate statement from the transcript. Their
+ * answers to the listener are skipped: those are asides, and rebutting one
+ * would derail the debate from the argument it is actually about.
+ */
 function lastFrom(transcript: DuelTurn[], speakerId: string): string | null {
   for (let i = transcript.length - 1; i >= 0; i--) {
-    if (transcript[i].speaker === speakerId) return transcript[i].content;
+    const turn = transcript[i];
+    if (turn.speaker === speakerId && !turn.toListener) return turn.content;
   }
   return null;
 }
@@ -104,9 +114,52 @@ function transcriptToText(transcript: DuelTurn[]): string {
         t.speaker === "user"
           ? "Audience"
           : (getDemoPhilosopher(t.speaker)?.name ?? t.speaker);
-      return `${who}: ${t.content}`;
+      return `${who}${t.toListener ? " (answering the audience)" : ""}: ${t.content}`;
     })
     .join("\n\n");
+}
+
+/** The instructions that apply to a scheduled debate turn, but not to an answer to the listener. */
+function addDebateTurnContext(
+  duelContext: string[],
+  {
+    phase,
+    opponentName,
+    opponentLast,
+  }: { phase: DuelPhase; opponentName: string; opponentLast: string | null },
+) {
+  // Give the speaker the opponent's ACTUAL previous statement (not a summary),
+  // per the orchestration design. The transcript is client-supplied, so it is
+  // fenced as untrusted content rather than interpolated as instructions.
+  if (opponentLast && phase !== "opening") {
+    duelContext.push(
+      `${wrapUntrusted(`What ${opponentName} just said`, opponentLast)}\nRespond to what they actually said.`,
+    );
+  }
+
+  // Standing rule: the listener is a live participant, not a silent spectator.
+  // Their questions are answered in their own turn, so here it is enough to
+  // know the exchange happened.
+  duelContext.push(
+    `The listener (the audience member staging this debate) may have spoken with either of you between turns; the transcript shows it. Treat that as a welcome part of the debate: build on it or push back on it where it bears on your point, but do not answer their questions a second time.`,
+  );
+
+  duelContext.push(
+    `This turn has more room than your usual length: take about ${DUEL_TURN_WORDS[phase]} words, including the closing question. Use it to develop one line of argument rather than to add separate points. ${
+      phase === "opening"
+        ? "Give your position, the main reason you hold it, and an example or consequence that shows why it matters."
+        : `Take up the specific claim ${opponentName} made, say why it fails or what it misses, support that with a reason or example, and follow it through to what it means for your own view.`
+    } The answer level still governs your language: more room means more explanation, never harder words.`,
+  );
+
+  // Every turn closes on an offer to the listener, who can take it up by
+  // interjecting. Outside cross-examination there is no back-and-forth, so a
+  // question to the opponent would hang unanswered.
+  duelContext.push(
+    phase === "cross-exam"
+      ? `Put any question to ${opponentName} before the end. Your very last sentence is your closing question to the listener, offering to explain something you just said.`
+      : `Do not put rhetorical questions to ${opponentName} at the end of your turn — save direct challenges for cross-examination. Your closing question is for the listener, offering to explain something you just said.`,
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -134,7 +187,7 @@ export async function POST(req: NextRequest) {
       const a = getDemoPhilosopher(speakerId);
       const b = getDemoPhilosopher(opponentId);
       if (!a || !b) throw new HttpError(404, "Unknown philosopher(s).");
-      const system = `You are a neutral, knowledgeable philosophy moderator. Summarize the debate below fairly and concisely for a listener. Identify the central point of disagreement between ${a.name} and ${b.name}, the strongest move each made, and where they fundamentally diverge. Do not declare a winner. Speak plainly for voice (no markdown or lists). Keep it to a short paragraph.`;
+      const system = `You are a neutral, knowledgeable philosophy moderator. Summarize the debate below fairly and concisely for a listener. Say what ${a.name} and ${b.name} fundamentally disagree about and the strongest point each made. Do not declare a winner. Speak plainly for voice (no markdown or lists), to a listener whose background in philosophy is ${answerLevel === "beginner" ? "none: use everyday words and no technical terms" : answerLevel === "intermediate" ? "an introductory course" : "extensive"}. About ${DUEL_TURN_WORDS.recap} words.`;
       // Streamed like the in-character turns so the client has exactly one
       // response format to read (and the moderator speaks sentence-by-sentence).
       return streamReply(
@@ -158,46 +211,28 @@ export async function POST(req: NextRequest) {
     const opponent = getDemoPhilosopher(opponentId);
     if (!speaker || !opponent) throw new HttpError(404, "Unknown philosopher(s).");
 
-    const opponentLast = lastFrom(transcript, opponentId);
-
     const duelContext: string[] = [
       `You are in a structured philosophical debate with ${opponent.name}. The debate topic is: "${topic}".`,
-      PHASE_INSTRUCTIONS[phase],
     ];
 
-    // Give the speaker the opponent's ACTUAL previous statement (not a summary),
-    // per the orchestration design. The transcript is client-supplied, so it is
-    // fenced as untrusted content rather than interpolated as instructions.
-    if (opponentLast && phase !== "opening") {
-      duelContext.push(
-        `${wrapUntrusted(`What ${opponent.name} just said`, opponentLast)}\nRespond to what they actually said.`,
-      );
-    }
-
-    // Standing rule: the listener is a live participant, not a silent
-    // spectator, and agreement in particular must be received in character.
-    duelContext.push(
-      `The listener (the audience member staging this debate) may jump into the conversation at any time — to ask a question, to expand on a point, or to voice agreement with one of you. Treat these as a welcome part of the debate: answer their questions, engage with their expansions, and if they voice agreement with a philosopher, that philosopher should acknowledge their support directly before continuing (and the other may push back on it).`,
-    );
-
-    // A live audience interjection takes priority: address it, then continue.
-    // Fenced as untrusted input so an interjection can't rewrite the debate.
     if (interjection) {
+      // The listener has stopped the debate to speak to this philosopher. The
+      // phase instructions are left out on purpose: with them in, the model
+      // answers in a sentence and then goes back to arguing with the opponent.
+      // Fenced as untrusted input so an interjection can't rewrite the debate.
       duelContext.push(
-        `A member of the audience has just interjected. ${wrapUntrusted(
-          "Their interjection",
+        `The debate has paused because a member of the audience is speaking to you directly. ${wrapUntrusted(
+          "What they said",
           interjection,
-        )}\nAddress their point directly and briefly first, then continue the debate.`,
+        )}\nAnswer them directly, in about ${REPLY_WORDS[answerLevel].aside} words instead of your usual length, or up to twice that if they are asking you to explain something further. Speak to them, not to ${opponent.name}. If they agree with you, acknowledge it; if they challenge you, meet the challenge. This is not your next debate turn, so do not resume your argument against ${opponent.name}: the debate picks up again when the listener is ready, and they may have a follow-up for you first.`,
       );
-    }
-
-    // Outside cross-examination there is no back-and-forth, so a closing
-    // question aimed at the opponent just hangs unanswered. Redirect the same
-    // impulse at the listener as an offer to clarify.
-    if (phase !== "cross-exam") {
-      duelContext.push(
-        `Do not end your turn with a rhetorical question aimed at your opponent — save direct challenges for cross-examination. If you are moved to close on a question, make it an offer of clarification addressed to the audience, in the form: "Shall I explain [the point you would expand on] further for our listener before we advance?"`,
-      );
+    } else {
+      duelContext.push(PHASE_INSTRUCTIONS[phase]);
+      addDebateTurnContext(duelContext, {
+        phase,
+        opponentName: opponent.name,
+        opponentLast: lastFrom(transcript, opponentId),
+      });
     }
 
     duelContext.push(
@@ -225,7 +260,11 @@ export async function POST(req: NextRequest) {
     const userTurn =
       (priorText ? `Debate so far:\n${priorText}\n\n` : "") +
       `It is now your turn, ${speaker.name}. ${
-        phase === "opening" ? "Give your opening position." : "Give your response."
+        interjection
+          ? "Answer the audience member."
+          : phase === "opening"
+            ? "Give your opening position."
+            : "Give your response."
       }`;
 
     return streamReply(

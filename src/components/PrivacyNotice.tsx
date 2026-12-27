@@ -19,7 +19,7 @@ import NoticeDialog, {
  */
 
 /** Shown at the foot of the notice; bump when the substance changes. */
-const LAST_UPDATED = "26 November 2026";
+const LAST_UPDATED = "26 December 2026";
 
 /**
  * Where to reach you about this notice. A privacy disclosure is not much use
@@ -41,8 +41,8 @@ function PrivacyDialog({ onClose }: { onClose: () => void }) {
     >
       <p className="mt-4 rounded-lg border border-ink-700 bg-ink-800/60 p-3 text-[13px] leading-relaxed text-parchment">
         You can use this app without an account. AI providers process the text
-        you submit. The app keeps no saved chat history and uses cookieless
-        analytics to measure visits and feature use.
+        you submit. The app&rsquo;s servers keep no saved chat history, and it
+        uses cookieless analytics to measure visits and feature use.
       </p>
 
       <Section title="What this app is">
@@ -96,8 +96,9 @@ function PrivacyDialog({ onClose }: { onClose: () => void }) {
 
       <Section title="Conversation history and temporary processing">
         <p>
-          The in-app transcript stays in the current page while you use it. The
-          app keeps no saved conversation history. To speed up source lookups,
+          Your conversation is kept in your own browser until you close the tab,
+          so that reloading the page does not lose it. The app&rsquo;s servers
+          keep no saved conversation history. To speed up source lookups,
           the server can cache a simplified copy of your question or partial
           transcript and its search results in memory. Entries can be reused for
           up to five minutes.
@@ -114,6 +115,13 @@ function PrivacyDialog({ onClose }: { onClose: () => void }) {
           panel preference between visits. It also remembers the last philosopher
           you visited in the current tab. The app includes your answer level
           when requesting an AI reply.
+        </p>
+        <p>
+          Until you close the tab, it also keeps the text of your conversations
+          and your selections in the philosopher finder. &ldquo;Start
+          over&rdquo; in a conversation deletes that conversation&rsquo;s copy.
+          Your place in an unfinished lesson is remembered between visits, but
+          not the questions you asked in it.
         </p>
         <p>
           Clearing your browser&rsquo;s site data for this site removes all of
@@ -223,7 +231,7 @@ export default function PrivacyNotice({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className={`underline decoration-ink-600 underline-offset-2 transition duration-150 hover:text-parchment hover:decoration-parchment ${className}`}
+        className={`px-2 py-1 underline decoration-ink-600 underline-offset-2 transition duration-150 hover:text-parchment hover:decoration-parchment ${className}`}
       >
         Privacy &amp; your data
       </button>

@@ -11,18 +11,31 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AiDisclaimer from "@/components/AiDisclaimer";
+import ConfirmButton from "@/components/ConfirmButton";
+import ErrorBanner from "@/components/ErrorBanner";
 import Portrait from "@/components/Portrait";
 import MicButton from "@/components/MicButton";
 import LevelSelectOverlay from "@/components/LevelSelectOverlay";
 import ListeningOverlay from "@/components/ListeningOverlay";
 import SettingsPanel from "@/components/SettingsPanel";
 import VoiceVisualizer from "@/components/VoiceVisualizer";
+import { fitHistory } from "@/lib/chatHistory";
 import type { ContextualConversationPrompt } from "@/lib/contextualPrompts";
 import type {
   PhilosopherDisplay,
   WorkFocus,
 } from "@/lib/philosopherDisplay";
 import { rememberLastPhilosopher } from "@/lib/lastPhilosopher";
+import {
+  conversationKey,
+  loadConversation,
+  saveConversation,
+} from "@/lib/progress";
+import {
+  PermanentRequestError,
+  errorFromResponse,
+  requestErrorMessage,
+} from "@/lib/requestError";
 import {
   Settings,
   completedLevelPromptVersions,
@@ -94,6 +107,14 @@ export default function Conversation({
   const [focusedWork, setFocusedWork] = useState<WorkFocus | null>(initialWork);
   const clearWorkFocus = () => {
     setFocusedWork(null);
+    // The conversation carries on without the work, so it is kept where the
+    // general one is, which is where a reload will now look for it.
+    if (messages.length) {
+      saveConversation(
+        conversationKey(philosopher.id, undefined, contextualPrompt?.id),
+        messages,
+      );
+    }
     // Strip ?work= so a reload or share of the URL matches what's on screen.
     router.replace(`/conversation/${philosopher.id}`, { scroll: false });
   };
@@ -111,7 +132,6 @@ export default function Conversation({
    * the transcript takes the screen, the portrait shrinks to a still mark on
    * the corner of it, and the mic and mute fold into the composer row.
    */
-  // TODO(human): decide what the layout should be before settings have loaded.
   const textMode = !settings.voiceEnabled;
 
   const {
@@ -124,6 +144,20 @@ export default function Conversation({
   } = useSpeech();
 
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
+  const saveKeyRef = useRef("");
+  saveKeyRef.current = conversationKey(
+    philosopher.id,
+    focusedWork?.slug,
+    contextualPrompt?.id,
+  );
+  /** The turn that failed, and the transcript as it stood before it. */
+  const [failedTurn, setFailedTurn] = useState<{
+    text: string;
+    before: DisplayMessage[];
+  } | null>(null);
+  /** The turn in the air. A reply whose number is no longer this is dropped. */
+  const turnRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [thinking, setThinking] = useState(false);
@@ -132,6 +166,19 @@ export default function Conversation({
   // moving — so this is what tells the two apart on screen.
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Pick the conversation back up after a reload, or on coming back to it.
+  useEffect(() => {
+    const saved = loadConversation(saveKeyRef.current);
+    if (!saved.length) return;
+    setMessages(saved);
+    // The page went away while he was still answering.
+    const last = saved[saved.length - 1];
+    if (last.role === "user") {
+      setFailedTurn({ text: last.content, before: saved.slice(0, -1) });
+      setError("Your last question didn't get a reply.");
+    }
+  }, []);
   const [showSettings, setShowSettings] = useState(false);
   // Subtitles, as in the course lesson: the one sentence being spoken right
   // now, set under his face from the same clock that paces the transcript.
@@ -139,8 +186,8 @@ export default function Conversation({
   // The question the current reply answers, shown above the subtitle. For a
   // spoken question this is the only place a mishearing shows.
   const [asked, setAsked] = useState("");
-  // The composer is a shelf that slides up over the stage when voiced, so it
-  // never resizes the aura mid-sentence. Muted, it is always out.
+  // Voiced, the composer opens under the row of controls when asked for.
+  // Muted, it is always out.
   const [askOpen, setAskOpen] = useState(false);
   // Whether the voiced scroll surface is on the live stage or has been
   // scrolled up into the transcript above it.
@@ -256,9 +303,17 @@ export default function Conversation({
   );
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, before: DisplayMessage[] = messages) => {
       if (!text.trim() || thinking) return;
       setError(null);
+      setFailedTurn(null);
+      // `thinking` ends at the first words of a reply, so the last one can
+      // still be arriving. Cut it off: its text would land in this turn.
+      abortRef.current?.abort();
+      const abort = new AbortController();
+      abortRef.current = abort;
+      const turn = ++turnRef.current;
+      const current = () => turnRef.current === turn;
       // A new turn is never inherited paused. Without this, muting or asking
       // again while frozen left the button showing "resume" over a voice that
       // was already talking.
@@ -266,10 +321,11 @@ export default function Conversation({
       setCaption("");
       setAsked(text.trim());
       const nextMessages: DisplayMessage[] = [
-        ...messages,
+        ...before,
         { role: "user", content: text.trim() },
       ];
       setMessages(nextMessages);
+      saveConversation(saveKeyRef.current, nextMessages);
       setInput("");
       setThinking(true);
       track("conversation_message_sent", {
@@ -293,6 +349,7 @@ export default function Conversation({
       let revealedChars = 0;
 
       const showBubble = (content: string) => {
+        if (!current()) return;
         if (!bubbleStarted) {
           bubbleStarted = true;
           setThinking(false);
@@ -329,6 +386,7 @@ export default function Conversation({
                 idx >= 0
                   ? idx + sentence.length
                   : Math.min(fullReply.length, revealedChars + sentence.length);
+              if (!current()) return;
               showBubble(fullReply.slice(0, revealedChars));
               // Subtitles stay subtitles: one sentence under his face, the
               // whole reply accumulating in the transcript above.
@@ -339,22 +397,24 @@ export default function Conversation({
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: abort.signal,
           body: JSON.stringify({
             philosopherId: philosopher.id,
             answerLevel: effectiveAnswerLevel(settingsRef.current, philosopher.id),
             workSlug: focusedWork?.slug,
-            messages: nextMessages.map(({ role, content }) => ({ role, content })),
+            messages: fitHistory(nextMessages).map(({ role, content }) => ({
+              role,
+              content,
+            })),
           }),
         });
-        if (!res.ok || !res.body) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error || "Request failed");
-        }
+        if (!res.ok || !res.body) throw await errorFromResponse(res);
 
         // The reply arrives as a stream of NDJSON events. Collect the text
         // and feed it to TTS; the bubble is painted by showBubble — paced by
         // playback when voice is on, immediately otherwise.
         let firstToken = true;
+        let finished = false;
 
         const handleEvent = (event: {
           type: string;
@@ -379,6 +439,8 @@ export default function Conversation({
               revealedChars = fullReply.length;
               showBubble(fullReply);
             }
+          } else if (event.type === "done") {
+            finished = true;
           } else if (event.type === "error") {
             throw new Error(event.error || "The reply was interrupted.");
           }
@@ -398,6 +460,18 @@ export default function Conversation({
           }
         }
 
+        // A dropped connection can end the stream without an error, so the
+        // closing event is the only proof that this is the whole reply.
+        if (!finished) throw new Error("The reply was cut off.");
+        if (!fullReply.trim()) throw new Error("No reply came back.");
+        if (current()) {
+          // The whole text, though the voice may have pages still to say.
+          saveConversation(saveKeyRef.current, [
+            ...nextMessages,
+            { role: "assistant", content: fullReply },
+          ]);
+        }
+
         // The reply is complete: pick its sources while any speech plays out.
         if (settingsRef.current.showSources && fullReply) {
           void loadPanelSources(nextMessages.length, text.trim(), fullReply);
@@ -411,12 +485,17 @@ export default function Conversation({
           if (fullReply) showBubble(fullReply);
         }
       } catch (err) {
+        // Replaced by a newer turn or started over: not a failure to report.
+        if (!current()) return;
         voice?.cancel();
         // Show whatever text made it through before the failure.
         if (fullReply) showBubble(fullReply);
-        setError(err instanceof Error ? err.message : "Something went wrong.");
+        setError(requestErrorMessage(err));
+        if (!(err instanceof PermanentRequestError)) {
+          setFailedTurn({ text: text.trim(), before });
+        }
       } finally {
-        setThinking(false);
+        if (current()) setThinking(false);
       }
     },
     [
@@ -438,6 +517,7 @@ export default function Conversation({
     preparing,
     interim,
     supported,
+    micError,
     start,
     stop,
     cancel,
@@ -493,6 +573,19 @@ export default function Conversation({
       setPaused(false);
       releaseSpeech();
     }
+  };
+
+  /** Clear this conversation, here and in what is kept for a reload. */
+  const startOver = () => {
+    turnRef.current += 1;
+    abortRef.current?.abort();
+    endSpeaking();
+    saveConversation(saveKeyRef.current, []);
+    setMessages([]);
+    setThinking(false);
+    setAsked("");
+    setError(null);
+    setFailedTurn(null);
   };
 
   const startListeningRef = useRef<() => void>(() => {});
@@ -598,9 +691,8 @@ export default function Conversation({
     loaded && needsAnswerLevelChoice(settings, philosopher.id);
 
   /**
-   * Opening the shelf is a request to type, so land the cursor there — after
-   * it has finished rising, or the scroll it causes fights the animation. The
-   * course lesson's question box works the same way.
+   * Opening the box is a request to type, so land the cursor there — after it
+   * has finished opening, or the scroll it causes fights the animation.
    */
   const toggleAsk = () => {
     const opening = !askOpen;
@@ -836,10 +928,16 @@ export default function Conversation({
     </form>
   );
 
-  const errorBanner = error && (
-    <p className="mb-2 rounded-lg border border-red-900/50 bg-red-950/30 px-3 py-1.5 text-sm text-red-300">
-      {error}
-    </p>
+  const errorBanner = (
+    <ErrorBanner
+      message={error ?? micError}
+      onRetry={
+        error && failedTurn
+          ? () => send(failedTurn.text, failedTurn.before)
+          : undefined
+      }
+      className="mb-2"
+    />
   );
 
   const micButton = supported && (
@@ -869,9 +967,8 @@ export default function Conversation({
   //
   // He is the screen. Everything said so far is a transcript *above* the live
   // stage, a scroll away; under him, one sentence at a time, are subtitles;
-  // and under those a control bar that never changes shape. Typing is a shelf
-  // that slides up over the stage rather than a panel that shares the height
-  // with it, so nothing resizes while he is mid-sentence.
+  // and under those a control bar that never changes shape. The box for typing
+  // opens below that bar, and only when asked for.
   const voiceLayout = (
     <>
       <div className="relative min-h-0 flex-1">
@@ -969,24 +1066,8 @@ export default function Conversation({
       {/* ── Subtitles, the starters, and the control bar ──────────────────── */}
       <section
         data-chat-panel
-        className="relative border-t border-ink-800 px-4 pb-2 pt-3 sm:px-6"
+        className="border-t border-ink-800 px-4 pb-2 pt-3 sm:px-6"
       >
-        {/* The composer, on a shelf above the bar. Out of the flow on purpose:
-            a box that pushed the stage around every time it opened would
-            resize the aura mid-sentence. This one slides over it instead. */}
-        <div
-          inert={!askOpen}
-          className={`absolute inset-x-0 bottom-full z-20 px-4 transition-all duration-300 ease-out sm:px-6 ${
-            askOpen
-              ? "translate-y-0 opacity-100"
-              : "pointer-events-none translate-y-4 opacity-0"
-          }`}
-        >
-          <div className="mx-auto max-w-3xl rounded-t-2xl border border-b-0 border-ink-800 bg-ink-950/95 px-3 pb-3 pt-3 shadow-[0_-16px_36px_rgba(0,0,0,0.75)] backdrop-blur sm:px-4">
-            {composer()}
-          </div>
-        </div>
-
         <div className="mx-auto max-w-3xl">
           {firstTurn ? (
             // Before anything has been said the subtitle line has nothing to
@@ -1116,9 +1197,21 @@ export default function Conversation({
                   askOpen ? "rotate-180" : ""
                 }`}
               >
-                <path d="M6 15l6-6 6 6" />
+                <path d="M6 9l6 6 6-6" />
               </svg>
             </button>
+          </div>
+
+          {/* The composer opens under the controls, as in a duel. */}
+          <div
+            inert={!askOpen}
+            className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+              askOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="pt-3">{composer()}</div>
+            </div>
           </div>
 
           {/* The persona never breaks character to say what it is, so the
@@ -1230,6 +1323,14 @@ export default function Conversation({
             {philosopher.dates} · {philosopher.voiceNote}
           </p>
         </div>
+        {messages.length > 0 && (
+          <ConfirmButton
+            label="Start over"
+            confirmLabel="Clear it all?"
+            onConfirm={startOver}
+            className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 text-xs text-muted transition duration-150 hover:text-parchment active:scale-95"
+          />
+        )}
         <button
           onClick={() => setShowSettings(true)}
           aria-label="Settings"
@@ -1276,7 +1377,13 @@ export default function Conversation({
         </div>
       )}
 
-      {textMode ? textLayout : voiceLayout}
+      {/* Until the settings are read, nothing says whether the voice is muted,
+          so the layout is mounted but not shown: a muted reader would see the
+          voice stage flash past. Hidden rather than left out, because the
+          stage is measured when it mounts. */}
+      <div className={loaded ? "contents" : "invisible contents"}>
+        {textMode ? textLayout : voiceLayout}
+      </div>
 
       <ListeningOverlay
         active={listening || preparing}

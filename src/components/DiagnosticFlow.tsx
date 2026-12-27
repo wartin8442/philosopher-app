@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import AiDisclaimer from "@/components/AiDisclaimer";
 import Portrait from "@/components/Portrait";
@@ -16,6 +22,7 @@ import {
 import { GROUP_LABELS, cardHook } from "@/lib/diagnosticCopy";
 import { buildSubmission } from "@/lib/diagnosticSubmission";
 import type { PhilosopherDisplay } from "@/lib/philosopherDisplay";
+import { clearQuiz, loadQuiz, saveQuiz } from "@/lib/progress";
 import { useSettings } from "@/lib/settings";
 import { duelTopicSource, getDuelTopics } from "@/lib/starters";
 import { oppositePole, type Approach, type DiagnosticTopic, type Pole } from "@/lib/types";
@@ -60,6 +67,59 @@ export type ShelfGroups = Record<DiagnosticTopic, Record<Pole, ShelfCard[]>>;
 
 const GOLD = "#c9a24b";
 
+/** Before paint in the browser; the plain effect on the server, which warns. */
+const useBeforePaint =
+  typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+interface QuizState {
+  topic: DiagnosticTopic;
+  answers: BranchAnswer[];
+  approach: Approach | null;
+  intent: IntentChoice | null;
+  screen: number;
+}
+
+/**
+ * The quiz as this tab last left it, or null if there is nothing usable.
+ *
+ * Every field is looked up in today's questions rather than trusted: an answer
+ * to a question that has since been reworded or removed is not an answer. Only
+ * option numbers and keys are ever saved, never words.
+ */
+function restoreQuiz(): QuizState | null {
+  const saved = loadQuiz();
+  if (!saved) return null;
+  const topic = saved.topic as DiagnosticTopic;
+  if (typeof topic !== "string" || !Object.hasOwn(BRANCHES, topic)) return null;
+  const { questions } = BRANCHES[topic];
+
+  const options = Array.isArray(saved.options) ? saved.options : [];
+  const answers: BranchAnswer[] = [];
+  for (const [i, question] of questions.entries()) {
+    if (!question.options[options[i]]) break;
+    answers.push({ option: options[i] });
+  }
+  const approach =
+    PERSUASION_QUESTION.options.find((o) => o.approach === saved.approach)
+      ?.approach ?? null;
+  const intent =
+    INTENT_QUESTION.options.find((o) => o.key === saved.intent) ?? null;
+
+  // Never past the first screen that is still waiting for an answer.
+  let furthest = 1 + answers.length;
+  if (answers.length === questions.length && approach) {
+    furthest += intent ? 2 : 1;
+  }
+  const screen = Number.isInteger(saved.screen) ? (saved.screen as number) : 1;
+  return {
+    topic,
+    answers,
+    approach,
+    intent,
+    screen: Math.max(0, Math.min(screen, furthest)),
+  };
+}
+
 export default function DiagnosticFlow({ groups }: { groups: ShelfGroups }) {
   /**
    * The intro sits in front of screen 1 rather than on its own route: the
@@ -73,7 +133,46 @@ export default function DiagnosticFlow({ groups }: { groups: ShelfGroups }) {
   const [approach, setApproach] = useState<Approach | null>(null);
   const [intent, setIntent] = useState<IntentChoice | null>(null);
   /** 0 = topic, 1…n = branch questions, n+1 = persuasion, n+2 = intent, n+3 = results. */
-  const [screen, setScreen] = useState(0);
+  const [screen, setScreenState] = useState(0);
+
+  // Pressing Back from a recommended philosopher used to land on the intro
+  // with every answer gone. Runs before paint so the results are simply there.
+  useBeforePaint(() => {
+    const saved = restoreQuiz();
+    if (!saved) return;
+    setStarted(true);
+    setTopic(saved.topic);
+    setAnswers(saved.answers);
+    setApproach(saved.approach);
+    setIntent(saved.intent);
+    setScreenState(saved.screen);
+  }, []);
+
+  useEffect(() => {
+    if (!topic) return;
+    saveQuiz({
+      topic,
+      options: answers.map((answer) => answer?.option ?? -1),
+      approach,
+      intent: intent?.key ?? null,
+      screen,
+    });
+  }, [topic, answers, approach, intent, screen]);
+
+  /**
+   * Every step swaps the whole page under the reader, so it has to start at
+   * the top like one: the Next button is at the foot of a long list, and
+   * without this the next question opened with its heading off the screen.
+   */
+  const mainRef = useRef<HTMLElement | null>(null);
+  function toTop() {
+    window.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }
+  function setScreen(next: number) {
+    setScreenState(next);
+    toTop();
+  }
 
   const branch = topic ? BRANCHES[topic] : null;
   const questionCount = branch?.questions.length ?? 3;
@@ -119,10 +218,15 @@ export default function DiagnosticFlow({ groups }: { groups: ShelfGroups }) {
     setApproach(null);
     setIntent(null);
     setScreen(0);
+    clearQuiz();
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-3xl px-6 pb-20 pt-10">
+    <main
+      ref={mainRef}
+      tabIndex={-1}
+      className="mx-auto min-h-dvh max-w-3xl px-6 pb-20 pt-10 outline-none"
+    >
       <nav className="mb-10 flex items-center justify-between gap-4">
         {/* The same pill the /explore and /why-philosophy pages use, so every
             route out of the app's second level looks like one control. */}
@@ -149,7 +253,12 @@ export default function DiagnosticFlow({ groups }: { groups: ShelfGroups }) {
         </span>
       </nav>
 
-      {!started && <IntroScreen onStart={() => setStarted(true)} />}
+      {!started && <IntroScreen
+          onStart={() => {
+            setStarted(true);
+            toTop();
+          }}
+        />}
 
       {started && screen === 0 && <TopicScreen onChoose={chooseTopic} />}
 
@@ -283,11 +392,11 @@ function IntroScreen({ onStart }: { onStart: () => void }) {
       <p className="mb-6 text-[12px] uppercase tracking-[0.3em] text-muted">
         Where to start
       </p>
-      <p className="max-w-xl font-serif text-[22px] leading-relaxed text-parchment">
+      <h1 className="max-w-xl font-serif text-[22px] leading-relaxed text-parchment">
         This is a short, six-question quiz to direct you to philosophers who
         talk about topics that you find interesting. It costs nothing to
         complete.
-      </p>
+      </h1>
       <button
         type="button"
         onClick={onStart}

@@ -178,7 +178,7 @@ export default function AiUseNotice({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className={`underline decoration-ink-600 underline-offset-2 transition duration-150 hover:text-parchment hover:decoration-parchment ${className}`}
+        className={`px-2 py-1 underline decoration-ink-600 underline-offset-2 transition duration-150 hover:text-parchment hover:decoration-parchment ${className}`}
       >
         How AI was used
       </button>

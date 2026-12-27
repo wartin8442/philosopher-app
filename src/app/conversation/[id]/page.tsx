@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Conversation from "./Conversation";
 import { getContextualPrompt } from "@/lib/contextualPrompts";
@@ -24,6 +25,16 @@ import { ANSWER_LEVELS, type AnswerLevel } from "@/lib/types";
 interface PageProps {
   params: Promise<{ id: string }>;
   searchParams?: Promise<{ prompt?: string; work?: string }>;
+}
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { id } = await params;
+  const philosopher = getDemoPhilosopher(id);
+  if (!philosopher) return { title: "Unknown philosopher" };
+  return {
+    title: `Talking with ${philosopher.name} — The Philosophers`,
+    description: `A voice conversation with an AI simulation of ${philosopher.name}.`,
+  };
 }
 
 export default async function ConversationPage({
