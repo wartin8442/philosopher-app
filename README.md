@@ -1,13 +1,8 @@
 # Philosopher App
 
-Talk with AI versions of five philosophers — Aquinas, Camus, Kierkegaard,
-Nietzsche, and Sartre — grounded in their actual writings. Ask a question,
-get a reply in their voice, and see the passages the answer is drawn from.
-Works by text or by voice.
+Talk with AI versions of 23 diffeent philosophers 
 
-A further 18 philosophers, from Plato and Aristotle through Beauvoir,
-Wittgenstein, and Foucault, are implemented but held back from the public
-demo. See [Releasing a philosopher](#releasing-a-philosopher).
+
 
 ## What it does
 
