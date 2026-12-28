@@ -15,7 +15,6 @@ platform-level steps to complete on Vercel.
 | --- | --- | --- |
 | Anthropic spend (`/api/chat`, `/api/duel`) | Flooding requests; inflating context with huge payloads | Per-client rate limits + body/message size caps |
 | ElevenLabs spend (`/api/tts`) — billed per character | Flooding; synthesizing arbitrary long text; free TTS service | Rate limit + hard per-request char cap + known-philosopher check |
-| Compute (`/api/retrieve`, embedding runtime) | Flooding CPU-bound retrieval | Rate limit + query size cap |
 | Persona integrity / model | Prompt injection, jailbreak, system-prompt exfiltration, off-topic misuse | Persona hardening + untrusted-input fencing + heuristic reinforcement |
 | The browser client | Clickjacking, MIME sniffing, referrer leakage, injected content | Security headers / CSP in middleware |
 | Operational | Leaking provider errors, stack traces, or keys to clients | Central error sanitization |
@@ -58,7 +57,7 @@ All shared logic lives in [`src/lib/security/`](../src/lib/security):
   with `fetch`. On any Redis transport error it degrades to the in-memory
   limiter for that request rather than failing.
 - **Per-route limits** (per client / minute): chat 20, duel 40, tts 120,
-  retrieve 90. Sized for real use (a spoken reply fires one `/api/chat` and many
+  sources 20. Sized for real use (a spoken reply fires one `/api/chat` and many
   `/api/tts`, one per sentence) but far below what an abuser needs.
 - **Coarse global backstop** (240/min across all `/api/*`) in middleware, to
   catch a flood spread thin across endpoints.
@@ -74,7 +73,7 @@ All shared logic lives in [`src/lib/security/`](../src/lib/security):
   coerced to known enums. Unknown fields are dropped, so only `role`+`content`
   ever reach the model.
 - **Content caps:** ≤40 messages, ≤8 000 chars/message, ≤24 000 chars total;
-  TTS ≤1 200 chars; retrieval query ≤2 000; duel topic ≤500, interjection
+  TTS ≤1 200 chars; duel topic ≤500, interjection
   ≤1 000, transcript ≤60 turns.
 - All of the above run **before any provider call**, so a malformed or oversized
   request costs nothing downstream.

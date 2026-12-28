@@ -58,10 +58,9 @@ describe("PrivacyNotice", () => {
   // --- The disclosures themselves. These are the load-bearing claims; a
   // wording change is fine, dropping the substance is not.
 
-  it("discloses remote speech recognition and interim transcript processing", () => {
+  it("discloses remote speech recognition", () => {
     open();
     expect(screen.getByText(/sending your audio to a speech recognition service/i)).toBeTruthy();
-    expect(screen.getByText(/send partial transcripts.*while you are still speaking/i)).toBeTruthy();
   });
 
   it("names the model and voice providers that receive text", () => {
@@ -70,10 +69,9 @@ describe("PrivacyNotice", () => {
     expect(screen.getByText(/ElevenLabs/)).toBeTruthy();
   });
 
-  it("distinguishes saved chat history from temporary source lookup caching", () => {
+  it("says no conversation history is saved on the servers", () => {
     open();
     expect(screen.getByText(/no saved conversation history/i)).toBeTruthy();
-    expect(screen.getByText(/reused for up to five minutes/i)).toBeTruthy();
   });
 
   it("explains cookieless analytics and PostHog's daily visitor IDs", () => {

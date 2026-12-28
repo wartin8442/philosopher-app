@@ -1,9 +1,9 @@
 # data/rag — planned RAG corpus
 
-> **Not wired into the app.** The app currently uses lightweight hybrid
-> retrieval over the `sources` arrays in `src/lib/philosophers.ts`: local
-> embeddings plus keyword overlap, with keyword-only fallback while the
-> embedder is cold or vectors are stale. This directory is scaffolding for the
+> **Not wired into the app.** The app looks nothing up before it replies; RAG is
+> kept as documentation (see [`docs/rag/README.md`](../../docs/rag/README.md)).
+> The one exception is `sections/`, whose summaries can appear in the optional
+> Show sources panel after a reply. This directory is scaffolding for the
 > deepened corpus described in
 > [`docs/rag_architecture.md`](../../docs/rag_architecture.md) and
 > [`docs/source_strategy.md`](../../docs/source_strategy.md).

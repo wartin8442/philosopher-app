@@ -1,3 +1,8 @@
+/*
+ * NOT CONNECTED TO THE APP. Nothing in src/app calls this file. It is kept, with
+ * its tests and evaluation scripts, as documentation of how RAG worked here and
+ * how to reconnect it: see docs/rag/README.md.
+ */
 import { Philosopher, SourceExcerpt } from "./types";
 import {
   dot,

@@ -1,4 +1,8 @@
-# RAG Architecture (lightweight layer implemented; corpus layer experimental)
+# RAG Architecture (record; not connected to the app)
+
+> **Disconnected on 2026-12-28.** RAG is no longer part of the running app. This
+> file is kept as a record. Start with [`rag/README.md`](rag/README.md) for the
+> current state.
 
 > **Status: planning document, first layer shipped.** The app now runs
 > embedding-based hybrid retrieval (local all-MiniLM vectors + keyword

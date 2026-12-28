@@ -2,6 +2,11 @@
 
 Last updated: 2026-07-19.
 
+> **RAG was disconnected from the app on 2026-12-28.** `/api/retrieve` is gone and
+> `/api/chat` looks nothing up. Every statement below about live retrieval,
+> prefetching or Condition B is a record of earlier work. See
+> [`rag/README.md`](rag/README.md).
+
 ## Read this first
 
 This file is the canonical answer to **what is done and what happens next**.

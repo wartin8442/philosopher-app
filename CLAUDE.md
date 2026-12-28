@@ -31,7 +31,7 @@ This section used to record two failures in `scripts/rag-corpus.test.ts`, plus a
 
 ### The governing constraint
 
-Everything about the conversation pipeline follows from one rule: **a voice conversation cannot tolerate dead air.** Retrieval is prefetched while the user is still speaking, the LLM streams, and TTS is synthesized per sentence so speech starts after the *first* sentence rather than the whole reply. Before changing anything in that path, read `docs/ARCHITECTURE.md` — several non-obvious decisions there are reversals of earlier ones and are load-bearing.
+Everything about the conversation pipeline follows from one rule: **a voice conversation cannot tolerate dead air.** The LLM streams, and TTS is synthesized per sentence so speech starts after the *first* sentence rather than the whole reply. Before changing anything in that path, read `docs/ARCHITECTURE.md` — several non-obvious decisions there are reversals of earlier ones and are load-bearing.
 
 ### Two different products share the codebase
 
@@ -59,16 +59,16 @@ Tests whose fixtures use a held-back philosopher opt into the full roster with `
 
 `src/lib/providers/llm.ts` (Anthropic default, plus OpenAI-compatible and Ollama, chosen by `LLM_PROVIDER`) and `tts.ts` (ElevenLabs or none). Keep provider-specific behavior behind these. Two things that are easy to break:
 
-- `buildSystemPrompt` deliberately returns **two** parts. The stable `system` half carries Anthropic's `cache_control` marker; the per-turn `systemSuffix` (grounding excerpts, duel phase) rides *after* it so it never invalidates the cache. Moving per-turn content into `system` silently costs ~10× on every turn.
+- `buildSystemPrompt` deliberately returns **two** parts. The stable `system` half carries Anthropic's `cache_control` marker; the per-turn `systemSuffix` (work focus, course position, duel phase) rides *after* it so it never invalidates the cache. Moving per-turn content into `system` silently costs ~10× on every turn.
 - `/api/tts` returns `501` when no provider is configured, and the client falls back to browser Web Speech. Voice must keep working with zero configuration.
 
-### Retrieval
+### Retrieval (not connected)
 
-Hybrid semantic + keyword scoring over curated excerpts, with no vector DB — 20 excerpts in a JSON file score in microseconds. Embeddings are built at build time; each carries a content hash checked against `philosophers.ts`, and stale vectors, a cold model, or a >150ms budget overrun all fall back to keyword scoring rather than stalling. The embedder's state lives on `globalThis` because Next.js compiles instrumentation and routes into separate bundles with separate module-level variables.
+RAG was disconnected from the app on 2026-12-28 and is kept as documentation. `docs/rag/README.md` says what is still on disk and how to reconnect it. Nothing in `src/app` may import `src/lib/retrieval.ts`; a test in `src/app/api/chat/route.test.ts` pins that chat looks nothing up. The "Show sources" panel (`/api/sources`, `src/lib/panel-sources.ts`) is separate, still live, and reads `src/data/source-embeddings.json`, so do not delete that file.
 
 ### Streaming protocol
 
-`/api/chat` and `/api/duel` return newline-delimited JSON: `{type:"sources"}` first (chat only), then `{type:"text"}` deltas, then `{type:"done"}`. Because the 200 is committed as soon as streaming starts, **mid-stream failures arrive in-band as `{type:"error"}`** while pre-stream failures are ordinary HTTP error statuses. Both client paths must handle both.
+`/api/chat` and `/api/duel` return newline-delimited JSON: `{type:"sources"}` first (chat only, always empty), then `{type:"text"}` deltas, then `{type:"done"}`. Because the 200 is committed as soon as streaming starts, **mid-stream failures arrive in-band as `{type:"error"}`** while pre-stream failures are ordinary HTTP error statuses. Both client paths must handle both.
 
 ### Security layer
 
