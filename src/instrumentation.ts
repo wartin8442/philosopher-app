@@ -1,14 +1,10 @@
 /**
- * Next.js runs `register()` once when the server process starts. Warming the
- * embedding model here means the first user request finds it already loaded
- * (~2s of model load paid at boot, not during someone's question).
- * Fire-and-forget: retrieval falls back to keyword scoring until it is ready,
- * so a slow load never delays serving.
+ * Next.js runs `register()` once when the server process starts. It used to
+ * load the embedding model for retrieval; retrieval is no longer connected to
+ * the app (docs/rag/README.md), so only the dev warmup is left.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { warmEmbedder } = await import("./lib/embeddings");
-    void warmEmbedder();
     // Fire-and-forget: this polls for the server to accept connections and
     // then compiles every route, so it must not block register() returning
     // (the server does not start listening until it does).
@@ -57,7 +53,6 @@ async function warmDevRoutes() {
     "/api/chat",
     "/api/tts",
     "/api/duel",
-    "/api/retrieve",
     "/api/sources",
   ]) {
     await warm(path);

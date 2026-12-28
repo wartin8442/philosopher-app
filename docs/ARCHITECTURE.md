@@ -6,31 +6,27 @@
 ## Overview
 
 A Next.js (App Router) + TypeScript app. The browser handles voice I/O; server
-API routes handle model inference, retrieval, and (optional) high-quality TTS.
+API routes handle model inference and (optional) high-quality TTS.
 State is intentionally minimal — React hooks plus `localStorage` for
 preferences. There are no accounts and no server-side conversation persistence.
 
 The whole design is organized around one constraint: **a voice conversation
-cannot tolerate dead air.** Every stage of the pipeline is streamed, cached, or
-prefetched so that speech starts within a couple of seconds of the user
+cannot tolerate dead air.** Every stage of the pipeline is streamed or cached
+so that speech starts within a couple of seconds of the user
 finishing their sentence.
 
 ```
 Browser (client)                              Server (API routes)
 ────────────────                              ───────────────────
-Web Speech API ──interim transcripts──▶  /api/retrieve  (debounced prefetch
-     │                                        │           while user talks)
-     │                                        └─▶ warms retrieval LRU cache
+Web Speech API
      │ final transcript
      ▼
 conversation UI ──POST─────────────────▶  /api/chat
-     │                                        ├─ retrieveSources()   hybrid: local embeddings
-     │                                        │    (usually a cache hit)  (cosine) + keywords
      │                                        ├─ buildSystemPrompt() stable persona (prompt-
      │                                        │                      cached) + per-turn suffix
      │                                        └─ provider.stream()   Claude | OpenAI | Ollama
      ▼
-NDJSON event stream  ◀── sources first, then text deltas, then done ──┘
+NDJSON event stream  ◀── text deltas, then done ──────────────────────┘
      │
      ├─ text deltas grow the chat bubble (typing effect)
      └─ startSpeechStream(): sentence chunker cuts complete sentences
@@ -43,45 +39,12 @@ NDJSON event stream  ◀── sources first, then text deltas, then done ──
 
 ## The latency pipeline, stage by stage
 
-### 1. Retrieval prefetch (`/api/retrieve` + `lib/retrieval-cache.ts`)
+### 1 and 2. Retrieval (disconnected)
 
-While the user is still speaking, the client debounces interim speech
-transcripts (350ms) and POSTs them to `/api/retrieve`. The endpoint's real job
-is its side effect: `retrieveSources()` scores and caches results in an
-in-memory LRU cache (64 entries, 5-minute TTL, per philosopher). When the
-final transcript reaches `/api/chat`, lookup order is:
-
-1. **Exact** (normalized text) — free; catches final transcripts that differ
-   from the last interim only by casing/punctuation (the common case).
-2. **Semantic** (query-vector cosine ≥ 0.95) — catches interim transcripts a
-   few words short of the final sentence.
-3. Miss — score fresh and populate the cache.
-
-### 2. Grounding retrieval (`lib/retrieval.ts` + `lib/embeddings.ts`)
-
-Hybrid scoring over each philosopher's curated source excerpts:
-
-- **Semantic**: excerpts are embedded at build time (`npm run
-  build:embeddings` → `src/data/source-embeddings.json`) with a local ONNX
-  model (all-MiniLM-L6-v2 via `@xenova/transformers` — no API key, no vector
-  DB). At request time only the query is embedded (~10–30ms warm) and compared
-  by cosine similarity, so "Is life worth living?" finds the excerpt about the
-  absurd with zero shared words.
-- **Keyword**: an overlap term (25% weight) rescues exact names and technical
-  terms that small embedding models can fumble.
-- The relevance threshold (`RETRIEVAL_MIN_SCORE = 0.15`) was set from measured
-  scores (`scripts/retrieval-check.ts`): unrelated queries land ~0.03, true
-  matches 0.17+.
-
-Degradation is graceful by design: if the model is still warming (it loads at
-server boot via `src/instrumentation.ts`), if the prebuilt vectors are stale
-(each carries a content hash checked against `philosophers.ts`), or if
-embedding exceeds a 150ms budget, retrieval silently falls back to keyword
-scoring. Retrieval never stalls the pipeline.
-
-Note: the embedder's state lives on `globalThis` because Next.js compiles
-instrumentation and routes into separate bundles, each with its own copy of
-module-level variables.
+These two stages looked up source excerpts before each reply. They were
+disconnected on 2026-12-28, and the later stages keep their numbers. What they did,
+what is still on disk, and how to reconnect them is in
+[`rag/README.md`](rag/README.md).
 
 ### 3. LLM streaming + prompt caching (`lib/providers/llm.ts`)
 
@@ -98,8 +61,8 @@ The system prompt is split in two (`buildSystemPrompt` returns both parts):
   after the first turn it is read from Anthropic's prompt cache (~10× cheaper,
   faster time-to-first-token). Verified live: 1232 tokens written on call 1,
   all 1232 read from cache on call 2 (`scripts/cache-check.ts`).
-- `systemSuffix` — grounding excerpts / duel phase instructions. Changes every
-  turn, so it rides *after* the cache marker and never invalidates it.
+- `systemSuffix` — work focus, course position, or duel phase instructions. Can
+  change every turn, so it rides *after* the cache marker and never invalidates it.
 
 **Reply length and answer level** live together in `llm.ts`. `REPLY_WORDS` sets
 length per level in words, for conversations, duels, and course questions
@@ -114,13 +77,14 @@ what is said (how many ideas, whether the reasoning is shown, what may be
 assumed) and take precedence over the persona's habits of speech.
 
 Extended thinking is deliberately off: the app is voice-first and wants
-low-latency natural replies; accuracy comes from the curated prompt plus
-retrieval, not per-turn reasoning.
+low-latency natural replies; accuracy comes from the curated prompt, not
+per-turn reasoning.
 
 ### 4. NDJSON response stream (`/api/chat`, `/api/duel`)
 
 Both routes return a `ReadableStream` of newline-delimited JSON events:
-`{type:"sources"}` immediately (before generation starts; `/api/chat` only),
+`{type:"sources"}` immediately (`/api/chat` only; always empty now, and read only
+by the evaluation scripts),
 then `{type:"text"}` deltas, then `{type:"done"}`. Once streaming starts the
 200 status is already committed, so mid-stream failures arrive in-band as
 `{type:"error"}`; pre-stream failures still return ordinary JSON error
@@ -149,21 +113,21 @@ Speech synthesis, per sentence in the streaming case.
 moment sound actually starts, which the pages use for dev-mode
 time-to-first-audio logging.
 
-## Accuracy strategy — source-informed prompts + hybrid retrieval
+## Accuracy strategy — source-informed prompts
 
 1. **Curated system prompts** (`lib/philosophers.ts`). Each philosopher's
    `systemPrompt` encodes accurate positions, key texts, and reasoning
    patterns. A shared preamble adds the in-character + accuracy rules and the
    selected answer level.
-2. **Hybrid retrieval** (stage 2 above) injects only clearly relevant excerpts
-   as a short grounding note; the common case is none, and the model answers
-   from the persona prompt alone.
+2. **No retrieval.** Nothing is looked up before a reply; the model answers from
+   the persona prompt. RAG is kept as documentation in
+   [`rag/README.md`](rag/README.md).
 3. Sources are **never read aloud**. In text mode, an optional "Show sources"
    setting shows, under each reply, the sources that reply drew on (below).
 
 ### The "Show sources" panel (`/api/sources` + `lib/panel-sources.ts`)
 
-The panel is **not** the grounding. It used to be: it showed the excerpts
+The panel does not affect the reply. It used to show the excerpts that
 retrieval injected before the reply, chosen by embedding similarity to the
 question alone, and those were often unrelated to what was actually said
 (asked about the transcendental ego, it showed "the look"). Now:
@@ -181,7 +145,8 @@ question alone, and those were often unrelated to what was actually said
   The embeddings exist as the scaling path if a list outgrows one prompt.
 - Section summaries live in `data/rag/sections/<philosopher>.md` and are
   embedded under their own `sectionSources` key, which no prompt path reads:
-  they are panel material, never grounding. Only statuses admitted by
+  they are panel material and never reach the reply prompt. Only statuses
+  admitted by
   `sectionStatusIsEligible` (scripts/rag-corpus.ts) ship, and every source is
   shown with its trust label (`trustLabel`), e.g. "AI-checked against the
   text", which was the condition for showing AI-checked summaries at all.
@@ -194,8 +159,8 @@ third picks are looser than the first (love also pulls in "the look"), and the
 off-topic probe still drew a section. Picker latency was 0.4–2.7s, after the
 reply, so it is off the voice path.
 
-See [`rag_architecture.md`](rag_architecture.md) for the deeper RAG layer this
-is designed to grow into, and [`source_strategy.md`](source_strategy.md) for
+See [`rag/README.md`](rag/README.md) for the disconnected RAG layer,
+[`rag_architecture.md`](rag_architecture.md) for the deeper design once planned, and [`source_strategy.md`](source_strategy.md) for
 how excerpts are curated.
 
 ## Voice provider (`lib/providers/tts.ts`)
@@ -272,11 +237,10 @@ change the two together.
   short enough for non-streaming to be *correct*, but voice mode showed
   10–25s of silence. Streaming + sentence-chunked TTS removed the dead air at
   the cost of NDJSON plumbing and in-band error handling.
-- **RAG-in-the-loop, kept lightweight** (reversal of an earlier decision):
-  retrieval now runs on every turn — but locally (no network), hybrid-scored,
-  time-boxed to 150ms, and prefetched while the user is still talking, so it
-  adds grounding without adding latency.
-- **No vector DB** — 20 curated excerpts fit in a JSON file scored in
-  microseconds; infrastructure would be pure overhead at this scale.
+- **No RAG in the loop** (an earlier reversal, undone): retrieval once ran on every turn,
+  locally and prefetched while the user was still talking. It was disconnected on
+  2026-12-28 and is kept as documentation. A Kierkegaard test of more detailed
+  notes found most answers much the same with and without them. See
+  [`rag/README.md`](rag/README.md).
 - **Local-first voice** — browser Web Speech works with zero setup; ElevenLabs
   is a drop-in upgrade via one env var.

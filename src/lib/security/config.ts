@@ -24,8 +24,6 @@ export const RATE_LIMITS = {
   duel: { limit: 40, windowSec: 60 } as RateRule,
   /** TTS is called once per sentence, so a single reply can be a burst. */
   tts: { limit: 120, windowSec: 60 } as RateRule,
-  /** Retrieval prefetch fires on interim transcripts while the user talks. */
-  retrieve: { limit: 90, windowSec: 60 } as RateRule,
   /**
    * "Show sources" picker: at most one per finished reply, and only when the
    * panel is on. Matches chat, since each call follows a chat turn.
@@ -58,8 +56,6 @@ export const LIMITS = {
   maxTotalChars: 24_000,
   /** Max characters accepted for TTS synthesis in one request (one sentence). */
   maxTtsChars: 1_200,
-  /** Max characters for a retrieval query (interim speech transcript). */
-  maxQueryChars: 2_000,
   /** Max characters for a duel topic. */
   maxTopicChars: 500,
   /** Max characters for a live audience interjection. */

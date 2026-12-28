@@ -62,11 +62,6 @@ function PrivacyDialog({ onClose }: { onClose: () => void }) {
           browser. It does not receive or save microphone audio.
         </p>
         <p>
-          During a conversation, the app can send partial transcripts to its
-          server while you are still speaking so it can look up sources early.
-          This can happen before you send or cancel a message.
-        </p>
-        <p>
           You can revoke microphone access in your browser&rsquo;s site
           settings and use the text controls instead.
         </p>
@@ -98,10 +93,7 @@ function PrivacyDialog({ onClose }: { onClose: () => void }) {
         <p>
           Your conversation is kept in your own browser until you close the tab,
           so that reloading the page does not lose it. The app&rsquo;s servers
-          keep no saved conversation history. To speed up source lookups,
-          the server can cache a simplified copy of your question or partial
-          transcript and its search results in memory. Entries can be reused for
-          up to five minutes.
+          keep no saved conversation history.
         </p>
         <p>
           The app logs technical errors, which can include error details

@@ -9,10 +9,11 @@ import type { FeatureExtractionPipeline } from "@xenova/transformers";
  * user's short question is embedded, then compared against the precomputed
  * vectors by cosine similarity.
  *
- * The model loads once per server process. `warmEmbedder()` is called from
- * instrumentation at server start so the first user request never pays the
- * load. Until the model is ready, callers check `isEmbedderReady()` and fall
- * back to keyword scoring — retrieval must never add seconds of latency.
+ * Used by the build step and the evaluation scripts. The running app no longer
+ * loads the model, because retrieval is not connected (docs/rag/README.md).
+ * While it was, instrumentation called `warmEmbedder()` at server start, and
+ * callers checked `isEmbedderReady()` and fell back to keyword scoring until
+ * the model was ready, so retrieval never added seconds of latency.
  */
 
 export const EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2";

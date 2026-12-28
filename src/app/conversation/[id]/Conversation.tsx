@@ -421,8 +421,9 @@ export default function Conversation({
           text?: string;
           error?: string;
         }) => {
-          // The leading {type:"sources"} event is the pre-reply grounding; the
-          // panel no longer shows it (see /api/sources), so it is ignored here.
+          // The leading {type:"sources"} event is always empty and only read by
+          // the evaluation scripts, so it is ignored here. The panel gets its
+          // sources from /api/sources after the reply.
           if (event.type === "text") {
             if (firstToken) {
               firstToken = false;
@@ -593,27 +594,6 @@ export default function Conversation({
     endSpeaking();
     start();
   };
-
-  // Prefetch retrieval while the user is still talking: each interim
-  // transcript change restarts a short timer (debounce), and when the speech
-  // pauses we warm the server-side retrieval cache for that partial sentence.
-  // By the time the final transcript reaches /api/chat, its sources are
-  // usually already cached. Fire-and-forget: failures just mean no prefetch.
-  const lastPrefetchRef = useRef("");
-  useEffect(() => {
-    if (!interim || interim.trim().length < 10) return;
-    const timer = setTimeout(() => {
-      const query = interim.trim();
-      if (query === lastPrefetchRef.current) return;
-      lastPrefetchRef.current = query;
-      fetch("/api/retrieve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ philosopherId: philosopher.id, query }),
-      }).catch(() => {});
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [interim, philosopher.id]);
 
   const toggleMute = () => {
     const muting = settings.voiceEnabled;

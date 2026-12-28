@@ -3,7 +3,7 @@
 Adding a philosopher is a one-time curation task (~2–3 hours for a flagship,
 less for a supporting figure). A complete addition touches:
 
-- `src/lib/philosophers.ts` for the conversation persona and grounding sources
+- `src/lib/philosophers.ts` for the conversation persona and its source excerpts
 - `src/lib/profiles.ts` for the profile introduction and major works
 - `src/lib/starters.ts` for level-specific starters and a debate lens
 - `public/philosophers/` for the portrait
@@ -56,10 +56,10 @@ fabricate citations.)`,
 ```
 
 > **After adding or editing any `sources` entry, run `npm run
-> build:embeddings`.** Retrieval scores excerpts against vectors precomputed
-> into `src/data/source-embeddings.json`; until you rebuild, the new
-> philosopher's retrieval silently falls back to keyword matching (you'll see
-> a console warning). Production builds regenerate them automatically.
+> build:embeddings`.** It refreshes `src/data/source-embeddings.json`, which the
+> index tests check against `philosophers.ts`. Production builds regenerate it
+> automatically. The app does not use these vectors to answer; see
+> [`rag/README.md`](rag/README.md).
 
 ### System prompt guidelines
 
@@ -75,8 +75,8 @@ fabricate citations.)`,
 ### Source excerpts
 
 - 3–5 short, accurate excerpts or paraphrases with a clear citation `label`.
-- These feed the lightweight retrieval grounding (`src/lib/retrieval.ts`); they
-  are never read aloud. Prefer paraphrase over verbatim quotation unless you are
+- These are the entries the optional Show sources panel picks from. They do not
+  go into the reply prompt, and they are never read aloud. Prefer paraphrase over verbatim quotation unless you are
   certain of the wording.
 
 ## 4. Add the public profile and starters
